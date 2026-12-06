@@ -82,16 +82,17 @@ def main():
             "\n".join(lines) + "\nnamespace " + namespace + "\n" + source + "\nend " + namespace + "\n"
         )
         compile_module(name)
-    chapters = ("PackingWidth",) if args.exact32 else (
+    chapters = ("PackingWidth", "TrackWidth32") if args.exact32 else (
         "PackingWidth", "PackingWidth33", "PackingWidth37", "PackingWidth39", "PackingWidth40", "PackingWidth41",
-        "PackingMixedFields", "PackingWidth42", "PackingResidues17", "PackingWidth43")
+        "PackingMixedFields", "PackingWidth42", "PackingResidues17", "PackingWidth43",
+        "TrackWidth32", "PackingSquareFactors")
     for name in chapters:
         filename = name + ".lean"
         shutil.copyfile(Path(__file__).with_name(filename), build / filename)
         compile_module(name)
     if args.exact32:
         (build / "Exact32Audit.lean").write_text(
-            "import PackingWidth\n#check IndependentFrontier.exact32\n#print axioms IndependentFrontier.exact32\n")
+            "import TrackWidth32\n#check TrackWidth32.exact32\n#print axioms TrackWidth32.exact32\n")
         compile_module("Exact32Audit")
 
 if __name__ == "__main__":

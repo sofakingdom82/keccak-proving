@@ -39,7 +39,7 @@ Use Lean 4.36.0 and Mathlib commit `fc4f59e577feb1a4956671bc04ac18aaaf8cd842`. P
 | [Cubic reader capacity eleven](https://github.com/sofakingdom82/keccak-proving/blob/da4777486d17dd070288bc89205ac7cb56bab033/research/artifacts/cubic-reader-capacity-eleven.json) | Cubic reader bound used in the shortening argument |
 | [Mixed place reader bound](https://github.com/kimpers/keccak-proving/blob/b0b8ab5f0a4dcd381e2453a77ee8b115afef8ce1/research/artifacts/mixed-place-reader-bound.json) | Rank-five bound used in the first chapter's general width theorem |
 
-Inside the pinned Mathlib environment, run the following with the directory containing this document as `COMPANION`. Supply a fresh output directory. The last module prints the type and axioms of `IndependentFrontier.exact32`.
+Inside the pinned Mathlib environment, run the following with the directory containing this document as `COMPANION`. Supply a fresh output directory. The last module prints the type and axioms of `TrackWidth32.exact32`. Its statement spells out the two binary linear maps, the degree bound on every encoded input, and product recovery on every input pair. The model equivalence holds for every channel count and width. [Formal equivalence and exact theorem](TrackWidth32.lean)
 
 ```sh
 lake env python3 "$COMPANION/replay.py" --exact32 "$INPUTS" "$BUILD"
