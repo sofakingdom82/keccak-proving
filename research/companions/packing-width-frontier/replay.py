@@ -31,6 +31,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", type=Path)
     parser.add_argument("build", type=Path)
+    parser.add_argument("--exact32", action="store_true",
+                        help="Rebuild the first chapter and report the exact 32-channel theorem and its axioms")
     args = parser.parse_args()
     build = args.build.resolve()
     build.mkdir(parents=True, exist_ok=False)
@@ -42,8 +44,10 @@ def main():
         parser.error("Lean 4.36.0 is required")
     paths = [str(build)] + [str(Path(p).resolve()) for p in os.environ.get("LEAN_PATH", "").split(os.pathsep) if p]
     env = dict(os.environ, LEAN_PATH=os.pathsep.join(paths))
+    bundles = {name: item for name, item in BUNDLES.items()
+               if not args.exact32 or name != "SmallFamilyArtifact"}
     checked = {}
-    for name, (slug, digest) in BUNDLES.items():
+    for name, (slug, digest) in bundles.items():
         raw = (args.inputs / (slug + ".json")).read_bytes()
         if sha256(raw).hexdigest() != digest:
             raise ValueError("Unexpected digest for " + slug)
@@ -54,7 +58,7 @@ def main():
         subprocess.run([lean, "--threads=1", "--trust=0", "-DmaxHeartbeats=2000000",
                         "-o", name + ".olean", name + ".lean"], cwd=build, env=env, check=True)
 
-    for name, (_, digest) in BUNDLES.items():
+    for name, (_, digest) in bundles.items():
         bundle = checked[name]
         imports = list(bundle["imports"])
         source = bundle["source"]
@@ -78,11 +82,17 @@ def main():
             "\n".join(lines) + "\nnamespace " + namespace + "\n" + source + "\nend " + namespace + "\n"
         )
         compile_module(name)
-    for name in ("PackingWidth", "PackingWidth33", "PackingWidth37", "PackingWidth39", "PackingWidth40", "PackingWidth41",
-                 "PackingMixedFields", "PackingWidth42", "PackingResidues17", "PackingWidth43"):
+    chapters = ("PackingWidth",) if args.exact32 else (
+        "PackingWidth", "PackingWidth33", "PackingWidth37", "PackingWidth39", "PackingWidth40", "PackingWidth41",
+        "PackingMixedFields", "PackingWidth42", "PackingResidues17", "PackingWidth43")
+    for name in chapters:
         filename = name + ".lean"
         shutil.copyfile(Path(__file__).with_name(filename), build / filename)
         compile_module(name)
+    if args.exact32:
+        (build / "Exact32Audit.lean").write_text(
+            "import PackingWidth\n#check IndependentFrontier.exact32\n#print axioms IndependentFrontier.exact32\n")
+        compile_module("Exact32Audit")
 
 if __name__ == "__main__":
     main()
