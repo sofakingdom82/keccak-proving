@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 BUNDLES = {
     "ReaderPacking": ("cubic-reader-packing-obstruction", "85b3c2ad56893e48b93cf8960bc73f7160acd4b0ee2f1ffe647236004d304914"),
@@ -37,9 +38,11 @@ def main():
                         help="Replay exact width 52 against the full original PR 7 artifact and its PolyRMFE definition")
     parser.add_argument("--original44", action="store_true",
                         help="Replay exact width 75 and the 64-channel interval using PR 7's original definition")
+    parser.add_argument("--original45", action="store_true",
+                        help="Replay exact width 77 at 45 channels and the resulting lower bound for all k ≥ 45")
     args = parser.parse_args()
-    if args.original44 and (args.exact32 or args.original32):
-        parser.error("--original44 requires the full frontier replay")
+    if (args.original44 or args.original45) and (args.exact32 or args.original32):
+        parser.error("The 44- and 45-channel options require the full frontier replay")
     if args.original32:
         args.exact32 = True
     build = args.build.resolve()
@@ -54,7 +57,7 @@ def main():
     env = dict(os.environ, LEAN_PATH=os.pathsep.join(paths))
     bundles = {name: item for name, item in BUNDLES.items()
                if not args.exact32 or name != "SmallFamilyArtifact"}
-    if args.original32 or args.original44:
+    if args.original32 or args.original44 or args.original45:
         bundles["OriginalTrack"] = ("crt-rmfe-32-53", "cbb34f0ab1e7024cade702c487583cb3458c483557ddd3b88902a129bae06081")
     checked = {}
     for name, (slug, digest) in bundles.items():
@@ -99,7 +102,7 @@ def main():
         "PackingMixedFields", "PackingWidth42", "PackingResidues17", "PackingWidth43",
         "TrackWidth32", "PackingSquareFactors", "PackingFourFactors", "PackingCensus44", "PackingQuarticPlaces",
         "PackingProfileChecks44", "PackingCensusCases44", "PackingWidth44")
-    if args.original32 or args.original44:
+    if args.original32 or args.original44 or args.original45:
         chapters += ("UpstreamModelAudit",)
     if args.original44:
         chapters += ("OriginalWidth44",)
@@ -107,6 +110,16 @@ def main():
         filename = name + ".lean"
         shutil.copyfile(Path(__file__).with_name(filename), build / filename)
         compile_module(name)
+    if args.original45:
+        generator = Path(__file__).resolve().with_name("generate-width-45.py")
+        subprocess.run([sys.executable, "-I", str(generator)], cwd=build, check=True)
+        generated = ("Data45", "Witnesses45", "Boxes45", "Profiles45")
+        for name in ("QuadraticScalar", "QuadraticResidual", "EvenDegreeScalar", "PackingCriticalFrames",
+                     "PackingOddFactors", "PackingWidth45Counts", *generated, "OriginalWidth45"):
+            if name not in generated:
+                filename = name + ".lean"
+                shutil.copyfile(Path(__file__).with_name(filename), build / filename)
+            compile_module(name)
     if args.exact32:
         (build / "Exact32Audit.lean").write_text(
             "import TrackWidth32\n#check TrackWidth32.exact32\n#print axioms TrackWidth32.exact32\n")
