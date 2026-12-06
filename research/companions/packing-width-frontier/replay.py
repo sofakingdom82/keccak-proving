@@ -78,7 +78,7 @@ def main():
             "\n".join(lines) + "\nnamespace " + namespace + "\n" + source + "\nend " + namespace + "\n"
         )
         compile_module(name)
-    for name in ("PackingWidth", "PackingWidth33", "PackingWidth37", "PackingWidth39", "PackingWidth40"):
+    for name in ("PackingWidth", "PackingWidth33", "PackingWidth37", "PackingWidth39", "PackingWidth40", "PackingWidth41"):
         filename = name + ".lean"
         shutil.copyfile(Path(__file__).with_name(filename), build / filename)
         compile_module(name)
