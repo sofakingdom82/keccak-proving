@@ -75,8 +75,10 @@ def main():
             "\n".join(lines) + "\nnamespace " + namespace + "\n" + source + "\nend " + namespace + "\n"
         )
         compile_module(name)
-    shutil.copyfile(Path(__file__).with_name("PackingWidth.lean"), build / "PackingWidth.lean")
-    compile_module("PackingWidth")
+    for name in ("PackingWidth", "PackingWidth33"):
+        filename = name + ".lean"
+        shutil.copyfile(Path(__file__).with_name(filename), build / filename)
+        compile_module(name)
 
 if __name__ == "__main__":
     main()
