@@ -1,6 +1,6 @@
 # The 44-channel boundary at 74 input coefficients
 
-The current calculation excludes 44 independent binary coordinate products at coefficient width 74. A construction already achieves width 75. The lower bound combines Lean proofs for polynomial recovery and a separate exhaustive Python calculation. A complete Lean theorem connecting the enumeration to an arbitrary encoder and decoder is still open. [Width-75 construction](https://github.com/MuncleUscles/keccak-proving/pull/140) · [Width-73 optimum for 43 channels](PackingWidth43.lean) · [Finite calculation](check-width-74.py)
+The minimum input width for **44 independent binary products is 75 coefficients**. The same proof raises the **64-channel lower bound from 109 to 110 coefficients**. Lean checks both statements for unrestricted encoders and decoders. The width-75 construction was already available. A separate Python program replays the finite calculation and prints the five surviving profiles and their reader caps. [Exact theorem and 64-channel bound](PackingWidth44.lean) · [Width-75 construction](https://github.com/MuncleUscles/keccak-proving/pull/140) · [Prior bound](PackingWidth43.lean) · [Python replay](check-width-74.py)
 
 ## Which packings are covered
 
@@ -28,6 +28,18 @@ A clean block of weight 17 carrying nine readers must contain the quadratic plac
 
 There are exactly three monic irreducible quartics over the binary field. They are X⁴ + X + 1, X⁴ + X³ + 1 and X⁴ + X³ + X² + X + 1. A degree-17 exceptional block spends two distinct quartics. A degree-19 exceptional block without the quadratic spends all three. The remaining blocks then compete for the same scarce places. For example, in the row with nine quintics and two septics, an exceptional degree-17 block takes the only quadratic. To reach 44, the quintic blocks must then occupy all six quintic places and the three rational places. Each septic needs a cubic paired with a quartic to earn its fourth reader. Two septics need two distinct quartics and only one remains. The enumeration also handles all ways to trade a reader from one block for a place elsewhere. [Local field arguments](PackingFourFactors.lean) · [Place allocation](check-width-74.py)
 
+## How the finite argument enters Lean
+
+For any alleged width-74 packing, Lean assigns each reader to one maximal block. A certificate with 318 arithmetic or linear-relation witnesses reduces the possible block counts to the five rows above. Every branch of the finite certificate is checked by the kernel. Each witness derives its contradiction from a real selection of blocks in the packing. [Soundness of the finite checks](PackingProfileChecks44.lean) · [Exhaustive five-row theorem](PackingCensusCases44.lean)
+
+The final count can be done with small sets of places. For eleven septics, or for four cubics, four quintics and seven septics, take the three rational places, the quadratic, and the two cubics. Every singleton uses one of these six places. Every cubic block uses one, and every septic carrying four readers uses one. Give every septic its first three readers, every cubic its first reader, and every quintic up to three. At most six more readers fit. This gives 39 and 43 for these two rows.
+
+The other three rows have a base allowance of 32 readers. At most eleven additional readers can be assigned to distinct rational, cubic or quintic places. Reaching 44 therefore requires a clean high-weight block to attain its exceptional local maximum. With ten quintics, the quadratic is already required by a quintic block, eliminating the degree-17 option. For an exceptional degree-17 block in the nine-quintic row, the remaining blocks can draw their extra readers from at most ten places, namely three rational places, six quintics and one remaining quartic. For an exceptional degree-19 block, those ten places are the three rational places, six quintics and the quadratic. These budgets leave at most 43 readers in either case. [Quartic and septic place lemmas](PackingQuarticPlaces.lean) · [Reader accounting](PackingWidth44.lean)
+
+## Why 64 channels now need 110 coefficients
+
+The previous bound was `7k ≤ 4d + 12` for at least 43 channels. To prove `7k ≤ 4d + 11` for at least 44, only equality in the old bound remains. Equality forces `k` to be a multiple of four. At 44 channels it would mean width 74, which the five-row proof excludes. From 48 channels onward, the earlier shortening bounds force a cut of weight seven losing at most four channels. Its child therefore still has at least 44 channels, and induction on the smaller width gives the strengthened inequality. At 64 channels it reads `448 ≤ 4d + 11`, hence `d ≥ 110`. The known construction at 64 uses 115 coefficients. [Uniform lower bound](PackingWidth44.lean) · [Construction family](https://github.com/MuncleUscles/keccak-proving/pull/140)
+
 ## Reproduction and credit
 
 Run the finite calculation with Python 3.9 or later. It has no external dependencies.
@@ -36,6 +48,12 @@ Run the finite calculation with Python 3.9 or later. It has no external dependen
 python3 -I check-width-74.py
 ```
 
-The Lean replay uses Lean 4.36.0 and the pinned Mathlib and public inputs in the companion driver. The final two factor-classification statements and the block-accounting and interpolation results checked at trust level zero with propext, Classical.choice and Quot.sound. The remaining formalization is the exhaustive census and the connection from actual polynomial factors to the finite allocation table. [Replay driver](replay.py)
+The Lean replay uses Lean 4.36.0 and the pinned Mathlib and public inputs in the companion driver. The complete Lean proof was checked at trust level zero. Its three reported axioms are propext, Classical.choice and Quot.sound. The Python output can be reproduced independently. Lean establishes the five-row census and its application directly. [Replay driver](replay.py)
+
+For the original unbundled `Packing32.PolyRMFE` predicate, include the PR 7 artifact pinned in the 32-channel guide, along with the six standard replay inputs. Run this from the pinned Mathlib checkout with a fresh output directory. The final module checks `PolyRMFE 44 d ↔ 75 ≤ d`, `PolyRMFE 64 d → 110 ≤ d`, and the existence of a 64-channel packing at width 115. [Original-model audit](OriginalWidth44.lean) · [Pinned PR 7 input](optimal-width-32.md)
+
+```sh
+lake env python3 "$COMPANION/replay.py" --original44 "$INPUTS" "$BUILD"
+```
 
 Sofakingdom82 directed this work with Codex. The project’s original packing formulation, MuncleUscles’s earlier constructions and bounds, and Leekt’s single-field theorem supply parts of the argument. The prime-degree product-space estimate used in the new three-field arguments is a binary specialization of the linear Cauchy–Davenport theorem. A separate submission by playfaculty investigates sharper single-field bounds. [Original packing formulation](https://github.com/MuncleUscles/keccak-proving/pull/7) · [Field bound](https://github.com/MuncleUscles/keccak-proving/pull/93) · [Linear product-space theorem](https://arxiv.org/abs/0802.4186) · [Further single-field work](https://github.com/MuncleUscles/keccak-proving/pull/204)

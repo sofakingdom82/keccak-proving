@@ -35,7 +35,11 @@ def main():
                         help="Rebuild the first chapter and report the exact 32-channel theorem and its axioms")
     parser.add_argument("--original32", action="store_true",
                         help="Replay exact width 52 against the full original PR 7 artifact and its PolyRMFE definition")
+    parser.add_argument("--original44", action="store_true",
+                        help="Replay exact width 75 and the 64-channel interval using PR 7's original definition")
     args = parser.parse_args()
+    if args.original44 and (args.exact32 or args.original32):
+        parser.error("--original44 requires the full frontier replay")
     if args.original32:
         args.exact32 = True
     build = args.build.resolve()
@@ -50,7 +54,7 @@ def main():
     env = dict(os.environ, LEAN_PATH=os.pathsep.join(paths))
     bundles = {name: item for name, item in BUNDLES.items()
                if not args.exact32 or name != "SmallFamilyArtifact"}
-    if args.original32:
+    if args.original32 or args.original44:
         bundles["OriginalTrack"] = ("crt-rmfe-32-53", "cbb34f0ab1e7024cade702c487583cb3458c483557ddd3b88902a129bae06081")
     checked = {}
     for name, (slug, digest) in bundles.items():
@@ -93,9 +97,12 @@ def main():
     chapters = ("PackingWidth", "TrackWidth32") if args.exact32 else (
         "PackingWidth", "PackingWidth33", "PackingWidth37", "PackingWidth39", "PackingWidth40", "PackingWidth41",
         "PackingMixedFields", "PackingWidth42", "PackingResidues17", "PackingWidth43",
-        "TrackWidth32", "PackingSquareFactors", "PackingFourFactors", "PackingCensus44")
-    if args.original32:
+        "TrackWidth32", "PackingSquareFactors", "PackingFourFactors", "PackingCensus44", "PackingQuarticPlaces",
+        "PackingProfileChecks44", "PackingCensusCases44", "PackingWidth44")
+    if args.original32 or args.original44:
         chapters += ("UpstreamModelAudit",)
+    if args.original44:
+        chapters += ("OriginalWidth44",)
     for name in chapters:
         filename = name + ".lean"
         shutil.copyfile(Path(__file__).with_name(filename), build / filename)
