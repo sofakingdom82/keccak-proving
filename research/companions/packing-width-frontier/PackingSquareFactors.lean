@@ -2,7 +2,8 @@
 Removing a square divisor from a binary polynomial product modulus costs at
 most the degree of its square root in independent coordinate products.
 At the two remaining 44-channel profiles this forces the exceptional modulus
-to be squarefree. The 44-channel optimum remains open.
+to be squarefree and to have at least three irreducible factors.
+The 44-channel optimum remains open.
 sofakingdom82 with Codex, December 2026.
 -/
 import PackingResidues17
@@ -111,3 +112,51 @@ theorem no_square {z : Divisor} {k : ℕ} (cl : Clear z) (weight : wt z=17 ∨ w
 #print axioms no_square
 end
 end SquarefreeFrontier
+
+namespace ThreeFactorsAt44
+noncomputable section
+open Polynomial
+open B_85b3c2ad56893e48b93cf8960bc73f7160acd4b0ee2f1ffe647236004d304914
+open B_f92aa205b2ad56460959617f60433002950fe2b1d4d67c73f8a3565669296299.CubicPacking
+open Apolar Packing37 NonicFactors LargeFactorShapes
+
+/-- At both pending 44-channel residues, removing an odd irreducible
+    leaves at least two nonconstant factors. The companion square cut
+    separately excludes repeated factors. -/
+theorem split {z : Divisor} {k : ℕ} (cl : Clear z) (weight : wt z=17 ∨ wt z=19)
+    (critical : wt z+1=2*k) (pack : NonicResidual.Residue k z.p) :
+    ∃ u v c : P, z.p=u*v*c ∧ 0<u.natDegree ∧ u.natDegree≤v.natDegree ∧
+      Irreducible c ∧ c.natDegree%2=1 ∧ 7≤c.natDegree := by
+  obtain ⟨deg,no⟩ := clean cl
+  obtain ⟨c,cf,ic,odd⟩ := OddResidualFactor.odd_prime z.p.natDegree z.p rfl (by omega)
+  have nc := no c cf
+  obtain ⟨a,eq⟩ := cf
+  have eq' : z.p=a*c := eq.trans (mul_comm ..)
+  have nz := z.nz
+  rw [eq'] at nz
+  have az := left_ne_zero_of_mul nz
+  have sum := congrArg natDegree eq'
+  rw [natDegree_mul az ic.ne_zero] at sum
+  have lower : 7≤c.natDegree := by omega
+  rw [eq'] at pack
+  have pos : 0<a.natDegree := by
+    by_contra! small
+    have one := eq_one_of_monic_natDegree_zero (monic₂ az) (by omega : a.natDegree=0)
+    rw [one,one_mul] at pack
+    have bound := Width53.field (by omega : 4≤k) ic pack
+    omega
+  have splitA : ¬Irreducible a := by
+    intro ia
+    have cop : IsCoprime a c := by
+      by_cases le : a.natDegree<c.natDegree
+      · exact UndecicCapacity.cop_of_lt az ic le
+      · exact (UndecicCapacity.cop_of_lt ic.ne_zero ia (by omega)).symm
+    exact PrimaryFactorBounds.two_fields ia ic (by omega) cop
+      (by unfold PrimaryFactorBounds.capacity; split_ifs <;> omega)
+      (by unfold PrimaryFactorBounds.capacity; split_ifs <;> omega) pack
+  obtain ⟨u,v,uv,_,_,_,_,pu,order,_⟩ := ordered az pos splitA
+  exact ⟨u,v,c,by rw [eq',uv],pu,order,ic,odd,lower⟩
+
+#print axioms split
+end
+end ThreeFactorsAt44

@@ -45,4 +45,10 @@ Inside the pinned Mathlib environment, run the following with the directory cont
 lake env python3 "$COMPANION/replay.py" --exact32 "$INPUTS" "$BUILD"
 ```
 
+To check the original unbundled `Packing32.PolyRMFE` predicate, also place the pinned [PR 7 artifact](https://github.com/MuncleUscles/keccak-proving/blob/425532b3fd818d866df48db9f0490f40be846d58/research/artifacts/crt-rmfe-32-53.json) in the inputs directory. The following run checks PR 7 in full, applies its own `bundled_iff` equivalence, and proves `PolyRMFE 32 d ↔ 52 ≤ d`. It includes the original construction table. [Original-model audit](UpstreamModelAudit.lean)
+
+```sh
+lake env python3 "$COMPANION/replay.py" --original32 "$INPUTS" "$BUILD"
+```
+
 Sofakingdom82 directed this contribution. Codex developed the divisor-cut, block-counting, and degree-seven restriction arguments and formalized them in Lean. The earlier construction, packing infrastructure, field result, and rank-five bound retain the authorship recorded in the linked contributions.
