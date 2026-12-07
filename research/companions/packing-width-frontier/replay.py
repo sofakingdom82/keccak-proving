@@ -40,9 +40,13 @@ def main():
                         help="Replay exact width 75 and the 64-channel interval using PR 7's original definition")
     parser.add_argument("--original45", action="store_true",
                         help="Replay exact width 77 at 45 channels and the resulting lower bound for all k ≥ 45")
+    parser.add_argument("--original46", action="store_true",
+                        help="Replay the 45-channel prerequisites, exact width 79 at 46 channels, and the bound for k ≥ 46")
     args = parser.parse_args()
+    if args.original46:
+        args.original45 = True
     if (args.original44 or args.original45) and (args.exact32 or args.original32):
-        parser.error("The 44- and 45-channel options require the full frontier replay")
+        parser.error("The 44-, 45-, and 46-channel options require the full frontier replay")
     if args.original32:
         args.exact32 = True
     build = args.build.resolve()
@@ -110,16 +114,24 @@ def main():
         filename = name + ".lean"
         shutil.copyfile(Path(__file__).with_name(filename), build / filename)
         compile_module(name)
-    if args.original45:
-        generator = Path(__file__).resolve().with_name("generate-width-45.py")
+    def check_endpoint(size, foundations):
+        generator = Path(__file__).resolve().with_name(f"generate-width-{size}.py")
         subprocess.run([sys.executable, "-I", str(generator)], cwd=build, check=True)
-        generated = ("Data45", "Witnesses45", "Boxes45", "Profiles45")
-        for name in ("QuadraticScalar", "QuadraticResidual", "EvenDegreeScalar", "PackingCriticalFrames",
-                     "PackingOddFactors", "PackingWidth45Counts", *generated, "OriginalWidth45"):
+        generated = tuple(f"{stem}{size}" for stem in ("Data", "Witnesses", "Boxes", "Profiles"))
+        for name in (*foundations, *generated, f"OriginalWidth{size}"):
             if name not in generated:
                 filename = name + ".lean"
                 shutil.copyfile(Path(__file__).with_name(filename), build / filename)
             compile_module(name)
+    if args.original45:
+        check_endpoint(45, ("QuadraticScalar", "QuadraticResidual", "EvenDegreeScalar",
+                            "PackingCriticalFrames", "PackingOddFactors", "PackingWidth45Counts"))
+    if args.original46:
+        check_endpoint(46, ("PackingOddDegree23", "PackingProjectiveRelations", "PackingWidth46Counts"))
+        application = "PackingFrontierApplications"
+        filename = application + ".lean"
+        shutil.copyfile(Path(__file__).with_name(filename), build / filename)
+        compile_module(application)
     if args.exact32:
         (build / "Exact32Audit.lean").write_text(
             "import TrackWidth32\n#check TrackWidth32.exact32\n#print axioms TrackWidth32.exact32\n")
