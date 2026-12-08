@@ -1,0 +1,167 @@
+import ThirdWitness
+
+namespace Grid64
+noncomputable section
+open CountProfiles ThirdWitness
+structure Certificate where
+  p : Profile 4
+  e : Evidence 4
+  ok : Valid 64 111 p e
+
+def r0 : Certificate := ⟨![0,2,16,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r1 : Certificate := ⟨![0,5,14,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r2 : Certificate := ⟨![0,0,0,12],.early,by decide +kernel⟩
+def r3 : Certificate := ⟨![0,0,7,7],(.base ((.base (.cut)))),by decide +kernel⟩
+def r4 : Certificate := ⟨![0,0,3,10],.early,by decide +kernel⟩
+def r5 : Certificate := ⟨![0,0,16,1],(.base ((.base (.mirror 4 ![0,0,16,1])))),by decide +kernel⟩
+def r6 : Certificate := ⟨![0,1,5,8],(.base ((.base (.cut)))),by decide +kernel⟩
+def r7 : Certificate := ⟨![0,3,1,10],(.base ((.base (.cut)))),by decide +kernel⟩
+def r8 : Certificate := ⟨![1,0,13,3],(.base ((.base (.mirror 4 ![1,0,13,3])))),by decide +kernel⟩
+def r9 : Certificate := ⟨![0,2,3,9],(.base ((.base (.cut)))),by decide +kernel⟩
+def r10 : Certificate := ⟨![0,1,14,2],(.base ((.base (.mirror 4 ![0,1,14,2])))),by decide +kernel⟩
+def r11 : Certificate := ⟨![0,8,12,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r12 : Certificate := ⟨![1,2,0,11],(.base ((.base (.cut)))),by decide +kernel⟩
+def r13 : Certificate := ⟨![1,5,4,7],(.base ((.base (.mirror 3 ![1,5,4,7])))),by decide +kernel⟩
+def r14 : Certificate := ⟨![1,5,8,4],(.base ((.base (.mirror 3 ![1,5,8,4])))),by decide +kernel⟩
+def r15 : Certificate := ⟨![1,6,2,8],(.base ((.base (.mirror 3 ![1,6,2,8])))),by decide +kernel⟩
+def r16 : Certificate := ⟨![1,6,6,5],(.base ((.base (.mirror 3 ![1,6,6,5])))),by decide +kernel⟩
+def r17 : Certificate := ⟨![2,0,10,5],(.base ((.base (.mirror 4 ![1,0,10,5])))),by decide +kernel⟩
+def r18 : Certificate := ⟨![0,0,12,4],(.base ((.base (.lift 3 1 ![0,0,12,0])))),by decide +kernel⟩
+def r19 : Certificate := ⟨![0,3,14,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r20 : Certificate := ⟨![0,8,9,2],(.base ((.base (.mirror 3 ![0,8,9,2])))),by decide +kernel⟩
+def r21 : Certificate := ⟨![1,7,0,9],(.base ((.base (.weighted 3)))),by decide +kernel⟩
+def r22 : Certificate := ⟨![4,2,6,6],(.base ((.base (.mirror 2 ![4,2,6,6])))),by decide +kernel⟩
+def r23 : Certificate := ⟨![0,3,10,4],(.base ((.base (.mirror 4 ![0,3,10,4])))),by decide +kernel⟩
+def r24 : Certificate := ⟨![0,4,12,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r25 : Certificate := ⟨![0,8,5,5],(.base ((.base (.mirror 3 ![0,8,5,5])))),by decide +kernel⟩
+def r26 : Certificate := ⟨![0,5,10,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r27 : Certificate := ⟨![0,8,1,8],(.base ((.base (.mirror 3 ![0,8,1,8])))),by decide +kernel⟩
+def r28 : Certificate := ⟨![1,0,9,6],(.base ((.base (.mirror 4 ![1,0,9,6])))),by decide +kernel⟩
+def r29 : Certificate := ⟨![1,7,4,6],(.base ((.base (.mirror 3 ![1,7,4,6])))),by decide +kernel⟩
+def r30 : Certificate := ⟨![1,7,11,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r31 : Certificate := ⟨![3,2,11,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r32 : Certificate := ⟨![0,4,8,5],(.base ((.base (.mirror 4 ![0,4,8,5])))),by decide +kernel⟩
+def r33 : Certificate := ⟨![0,9,7,3],(.base ((.base (.mirror 3 ![0,9,7,3])))),by decide +kernel⟩
+def r34 : Certificate := ⟨![1,0,17,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r35 : Certificate := ⟨![1,6,13,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r36 : Certificate := ⟨![2,5,1,9],(.base ((.base (.weighted 3)))),by decide +kernel⟩
+def r37 : Certificate := ⟨![0,5,6,6],(.base ((.base (.mirror 4 ![0,5,6,6])))),by decide +kernel⟩
+def r38 : Certificate := ⟨![1,0,4,9],(.base ((.base (.cut)))),by decide +kernel⟩
+def r39 : Certificate := ⟨![1,2,9,5],(.base ((.base (.mirror 4 ![1,0,9,5])))),by decide +kernel⟩
+def r40 : Certificate := ⟨![1,8,2,7],(.base ((.base (.mirror 3 ![1,8,2,7])))),by decide +kernel⟩
+def r41 : Certificate := ⟨![2,5,12,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r42 : Certificate := ⟨![2,6,10,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r43 : Certificate := ⟨![3,2,15,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r44 : Certificate := ⟨![4,3,4,7],(.base ((.base (.mirror 2 ![4,3,4,7])))),by decide +kernel⟩
+def r45 : Certificate := ⟨![0,6,0,10],(.base ((.base (.mirror 4 ![0,6,0,10])))),by decide +kernel⟩
+def r46 : Certificate := ⟨![1,1,2,10],(.base ((.base (.cut)))),by decide +kernel⟩
+def r47 : Certificate := ⟨![1,2,13,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r48 : Certificate := ⟨![1,3,7,6],(.base ((.base (.mirror 4 ![0,3,7,6])))),by decide +kernel⟩
+def r49 : Certificate := ⟨![1,6,9,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r50 : Certificate := ⟨![1,8,6,4],(.base ((.base (.mirror 3 ![0,8,6,4])))),by decide +kernel⟩
+def r51 : Certificate := ⟨![4,4,2,8],(.base ((.base (.mirror 2 ![4,4,2,8])))),by decide +kernel⟩
+def r52 : Certificate := ⟨![0,2,12,3],(.base ((.base (.mirror 4 ![0,2,12,3])))),by decide +kernel⟩
+def r53 : Certificate := ⟨![0,9,3,6],(.base ((.base (.mirror 3 ![0,9,3,6])))),by decide +kernel⟩
+def r54 : Certificate := ⟨![1,1,11,4],(.base ((.base (.mirror 4 ![1,0,11,4])))),by decide +kernel⟩
+def r55 : Certificate := ⟨![2,5,5,6],(.base ((.base (.mirror 3 ![1,5,5,6])))),by decide +kernel⟩
+def r56 : Certificate := ⟨![4,1,8,5],(.base ((.base (.mirror 2 ![4,1,8,5])))),by decide +kernel⟩
+def r57 : Certificate := ⟨![0,4,4,8],(.base ((.base (.mirror 4 ![0,4,4,8])))),by decide +kernel⟩
+def r58 : Certificate := ⟨![0,9,10,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r59 : Certificate := ⟨![1,3,6,7],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r60 : Certificate := ⟨![1,4,13,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r61 : Certificate := ⟨![1,5,11,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r62 : Certificate := ⟨![2,6,3,7],(.base ((.base (.mirror 3 ![1,6,3,7])))),by decide +kernel⟩
+def r63 : Certificate := ⟨![3,3,9,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r64 : Certificate := ⟨![3,4,7,5],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r65 : Certificate := ⟨![0,0,15,2],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r66 : Certificate := ⟨![0,8,8,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r67 : Certificate := ⟨![2,4,10,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r68 : Certificate := ⟨![3,4,0,10],(.base ((.base (.weighted 3)))),by decide +kernel⟩
+def r69 : Certificate := ⟨![3,6,7,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r70 : Certificate := ⟨![0,1,10,5],(.base ((.base (.lift 3 1 ![0,0,10,0])))),by decide +kernel⟩
+def r71 : Certificate := ⟨![0,5,2,9],(.base ((.base (.mirror 4 ![0,5,2,9])))),by decide +kernel⟩
+def r72 : Certificate := ⟨![0,6,4,7],(.base ((.base (.mirror 4 ![0,6,4,7])))),by decide +kernel⟩
+def r73 : Certificate := ⟨![0,6,12,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r74 : Certificate := ⟨![0,9,11,0],(.base ((.base (.mirror 3 ![0,9,11,0])))),by decide +kernel⟩
+def r75 : Certificate := ⟨![1,2,8,6],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r76 : Certificate := ⟨![2,2,10,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r77 : Certificate := ⟨![2,3,12,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r78 : Certificate := ⟨![2,4,14,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r79 : Certificate := ⟨![0,0,2,11],(.base ((.base (.cut)))),by decide +kernel⟩
+def r80 : Certificate := ⟨![0,4,11,3],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r81 : Certificate := ⟨![0,5,9,4],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r82 : Certificate := ⟨![0,6,3,8],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r83 : Certificate := ⟨![0,6,7,5],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r84 : Certificate := ⟨![0,6,11,2],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r85 : Certificate := ⟨![0,8,0,9],(.base ((.base (.mirror 3 ![0,8,0,9])))),by decide +kernel⟩
+def r86 : Certificate := ⟨![1,1,15,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r87 : Certificate := ⟨![1,4,5,7],(.base ((.base (.mirror 4 ![0,4,5,7])))),by decide +kernel⟩
+def r88 : Certificate := ⟨![1,5,3,8],(.base ((.base (.mirror 4 ![0,5,3,8])))),by decide +kernel⟩
+def r89 : Certificate := ⟨![2,1,12,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r90 : Certificate := ⟨![2,7,8,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r91 : Certificate := ⟨![2,7,12,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r92 : Certificate := ⟨![3,4,11,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r93 : Certificate := ⟨![3,5,9,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r94 : Certificate := ⟨![3,5,13,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r95 : Certificate := ⟨![3,6,11,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r96 : Certificate := ⟨![5,2,13,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r97 : Certificate := ⟨![0,0,10,6],(.base ((.base (.mirror 5 ![0,0,10,6])))),by decide +kernel⟩
+def r98 : Certificate := ⟨![0,1,1,11],.early,by decide +kernel⟩
+def r99 : Certificate := ⟨![0,1,9,6],(.base ((.base (.mirror 5 ![0,1,9,6])))),by decide +kernel⟩
+def r100 : Certificate := ⟨![0,2,11,4],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r101 : Certificate := ⟨![0,3,8,6],(.base ((.base (.weighted 6)))),by decide +kernel⟩
+def r102 : Certificate := ⟨![0,3,9,5],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r103 : Certificate := ⟨![0,3,13,2],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r104 : Certificate := ⟨![0,4,0,11],(.base (.pencil 1)),by decide +kernel⟩
+def r105 : Certificate := ⟨![0,4,6,7],(.base ((.base (.weighted 6)))),by decide +kernel⟩
+def r106 : Certificate := ⟨![0,4,7,6],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r107 : Certificate := ⟨![0,4,15,0],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r108 : Certificate := ⟨![0,5,5,7],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r109 : Certificate := ⟨![0,5,13,1],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r110 : Certificate := ⟨![0,6,1,9],(.base ((.base (.lift 2 1 ![0,6,0,0])))),by decide +kernel⟩
+def r111 : Certificate := ⟨![0,6,8,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r112 : Certificate := ⟨![0,7,5,6],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r113 : Certificate := ⟨![0,7,9,3],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r114 : Certificate := ⟨![0,7,10,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r115 : Certificate := ⟨![0,7,13,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r116 : Certificate := ⟨![0,8,3,7],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r117 : Certificate := ⟨![0,8,7,4],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r118 : Certificate := ⟨![0,8,11,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r119 : Certificate := ⟨![0,9,2,7],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r120 : Certificate := ⟨![0,9,6,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r121 : Certificate := ⟨![0,10,0,8],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r122 : Certificate := ⟨![0,10,4,5],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r123 : Certificate := ⟨![0,10,8,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r124 : Certificate := ⟨![1,3,11,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r125 : Certificate := ⟨![1,4,9,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r126 : Certificate := ⟨![1,5,7,5],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r127 : Certificate := ⟨![1,7,7,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r128 : Certificate := ⟨![1,8,10,1],(.base ((.base (.mirror 3 ![0,8,10,1])))),by decide +kernel⟩
+def r129 : Certificate := ⟨![2,3,8,5],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r130 : Certificate := ⟨![2,4,6,6],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r131 : Certificate := ⟨![2,7,1,8],(.base ((.base (.weighted 3)))),by decide +kernel⟩
+def r132 : Certificate := ⟨![3,0,6,8],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r133 : Certificate := ⟨![3,2,6,7],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r134 : Certificate := ⟨![3,3,4,8],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r135 : Certificate := ⟨![3,4,2,9],(.base ((.base (.weighted 5)))),by decide +kernel⟩
+def r136 : Certificate := ⟨![3,6,0,9],(.base ((.base (.weighted 3)))),by decide +kernel⟩
+def r137 : Certificate := ⟨![3,6,4,6],(.base ((.base (.weighted 3)))),by decide +kernel⟩
+def r138 : Certificate := ⟨![3,7,5,5],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r139 : Certificate := ⟨![3,7,9,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r140 : Certificate := ⟨![4,1,4,8],(.base ((.base (.mirror 2 ![4,1,4,8])))),by decide +kernel⟩
+def r141 : Certificate := ⟨![4,2,2,9],(.base ((.base (.mirror 2 ![4,2,2,9])))),by decide +kernel⟩
+def r142 : Certificate := ⟨![4,3,10,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r143 : Certificate := ⟨![4,4,8,4],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r144 : Certificate := ⟨![4,4,12,1],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r145 : Certificate := ⟨![4,5,6,5],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r146 : Certificate := ⟨![4,5,10,2],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r147 : Certificate := ⟨![4,6,8,3],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r148 : Certificate := ⟨![4,6,12,0],(.base ((.base (.weighted 4)))),by decide +kernel⟩
+def r149 : Certificate := ⟨![0,0,18,0],(.base ((.base (.weighted 6)))),by decide +kernel⟩
+
+def minimum (a b c z : ℕ) : Profile 4 :=
+  let e := max (max ((64-11-a-2*b-3*c-5*z+3)/4) ((64-6-a-3*b-3*c-6*z+4)/5)) ((64-9-a-3*b-3*c-6*z+3)/4)
+  ![a,b,c,e]
+
+end
+end Grid64
