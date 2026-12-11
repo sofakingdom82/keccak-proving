@@ -1,0 +1,9 @@
+# Circuits for four Ethereum Keccak projections
+
+Run `python3 verify.py` from this directory with PyCryptodome's `Cryptodome` namespace installed (`pycryptodomex`, or the Debian `python3-pycryptodome` package). The program checks 547 messages and 2,188 projected circuits across fixed byte lengths 0 through 135, including three known Solidity selectors. It counts active binary products and checks that each scheduled round reads only available state bits. It compares every requested result with Ethereum Keccak-256 from PyCryptodome.
+
+`certificates.json` records each selected round as a 1,600-bit mask and its cardinality. Lane `x + 5*y` occupies bits `64*(x+5*y)` through `64*(x+5*y)+63`. `python3 certificates.py` rebuilds the masks from the linear layer and the two chi neighbours. Constants, XOR and copying a wire are free in this circuit model. The public Lean artifact also checks round ordering, byte padding, output indices and the first-round bounds for all lengths.
+
+The receipt-bloom readout takes three successive big-endian two-byte digest words modulo 2,048. The selector takes the first four digest bytes. [Ethereum execution specification](https://steel.ethereum.foundation/docs/execution-specs/specs/reference/src/ethereum/forks/bpo5/bloom.py.html) · [Solidity ABI specification](https://docs.soliditylang.org/en/latest/abi-spec.html#function-selector)
+
+The final chi prefix result comes from reza9133 in PR 165. leekt studied the first-round length profile in PR 89, and acastellana formalized 20-byte input pruning in PR 408. This experiment combines first-round pruning with independently computed output dependencies through two or three final rounds. [PR 165](https://github.com/MuncleUscles/keccak-proving/pull/165) · [PR 89](https://github.com/MuncleUscles/keccak-proving/pull/89) · [PR 408](https://github.com/MuncleUscles/keccak-proving/pull/408)
