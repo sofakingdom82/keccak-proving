@@ -1,0 +1,235 @@
+--- a/crates/stable_prover/keccak_gkr/src/table.rs
++++ b/crates/stable_prover/keccak_gkr/src/table.rs
+@@ -24,7 +24,7 @@
+ 
+ impl Tables {
+     pub fn new(shape: Shape) -> Self {
+-        let rows = (2 * shape.n_blocks()) << shape.seg_log();
++        let rows = 2 * shape.n_blocks() * shape.segments();
+         Self(parallel::filled(BITS * rows, F128::ZERO))
+     }
+ }
+@@ -35,6 +35,17 @@
+     // Rotation handles a one-row table without shifting by the word width.
+     index.reverse_bits().rotate_left(count.ilog2())
+ }
++
++/// Bit reversal puts absent segments at physical indices 3 modulo 4.
++fn physical_row(stored: usize, sparse: bool) -> usize {
++    if sparse { stored + stored / 3 } else { stored }
++}
++
++fn live_rows(logical: usize, sparse: bool) -> usize {
++    if sparse { logical - logical / 4 } else { logical }
++}
++
++static ZERO_ROW: [F128; BITS] = [F128::ZERO; BITS];
+ 
+ /// What the rounds over the half, block and segment sum over positions: `weights[j] * (kappa T[j] + (kappa +
+ /// T[j + 1]) T[j + 2])`. Moving each `kappa T[j]` two columns along, the sum is that of `B[j] * T[j + 2]` with
+@@ -137,20 +148,17 @@
+         false => Vec::new(),
+     };
+     let half = tables.0.len() / 2;
+-    let pair_count = half / BITS;
++    let stored_pairs = half / BITS;
++    let pair_count = stored_pairs.next_power_of_two();
++    let sparse = pair_count != stored_pairs;
+     let (low, high) = tables.0.split_at_mut(half);
+     let values = parallel::map_reduce_chunks_mut(
+         [low, high],
+         [BITS, BITS],
+         || (F128Unreduced::ZERO, F128Unreduced::ZERO),
+         |acc, index, [low, high]| {
+-            let p = reverse_row(index, pair_count);
++            let p = reverse_row(physical_row(index, sparse), pair_count);
+             let (segment, g) = (p / n_blocks, p % n_blocks);
+-            if segment >= layer.segments() {
+-                low.fill(F128::ZERO);
+-                high.fill(F128::ZERO);
+-                return;
+-            }
+             let (zero, infinity) = if g < written {
+                 rows(layer.state(segment, g), low, high)
+             } else {
+@@ -178,14 +186,17 @@
+ ) -> Vec<F128> {
+     let mut active = &mut tables.0[..];
+     for i in SKIP..claim.point.len() {
+-        let half = active.len() / 2;
++        let stored_rows = active.len() / BITS;
++        let logical_rows = stored_rows.next_power_of_two();
++        let sparse = stored_rows != logical_rows;
++        let pairs = logical_rows / 2;
++        let half = live_rows(pairs, sparse) * BITS;
+         let one = claim.point[i].is_zero().then(|| {
+             let eq = eq_table(&claim.point[i + 1..]);
+-            let pairs = half / BITS;
+             active[half..]
+                 .chunks_exact(BITS)
+                 .enumerate()
+-                .map(|(p, row)| eq[reverse_row(p, pairs)] * summand.pair(row, row).0)
++                .map(|(p, row)| eq[reverse_row(physical_row(p, sparse), pairs)] * summand.pair(row, row).0)
+                 .sum()
+         });
+         let challenge = sumcheck.round(ps, values.0, one, values.1, claim.point[i]);
+@@ -211,9 +222,31 @@
+     challenge: F128,
+     eq: &[F128],
+ ) -> (F128, F128) {
+-    let half = active.len() / 2;
++    let stored_rows = active.len() / BITS;
++    let logical_rows = stored_rows.next_power_of_two();
++    let sparse = stored_rows != logical_rows;
++    let half = live_rows(logical_rows / 2, sparse) * BITS;
+     let challenge = F128x8::splat(challenge);
+     let (low, high) = active.split_at_mut(half);
++    // At four virtual rows the high half contains only row 2. At eight
++    // virtual rows the new prefix still omits row 3.
++    if sparse && logical_rows <= 8 {
++        for (p, row) in low.chunks_exact_mut(BITS).enumerate() {
++            let mate = high.get(p * BITS..(p + 1) * BITS).unwrap_or(&ZERO_ROW);
++            bind_row(row, mate, challenge);
++        }
++        let groups = logical_rows / 4;
++        let mut values = (F128::ZERO, F128::ZERO);
++        for (g, &weight) in eq.iter().take(groups).enumerate() {
++            let even = &low[g * BITS..][..BITS];
++            let odd_start = (g + groups) * BITS;
++            let odd = low.get(odd_start..odd_start + BITS).unwrap_or(&ZERO_ROW);
++            let (zero, infinity) = summand.pair(even, odd);
++            values.0 += weight * zero;
++            values.1 += weight * infinity;
++        }
++        return values;
++    }
+     if half == BITS {
+         bind_row(low, high, challenge);
+         return (F128::ZERO, F128::ZERO);
+@@ -222,7 +255,7 @@
+     // needed by Summand::pair. Each physical quarter is a disjoint borrow.
+     let (low_even, low_odd) = low.split_at_mut(half / 2);
+     let (high_even, high_odd) = high.split_at_mut(half / 2);
+-    let groups = half / (2 * BITS);
++    let groups = logical_rows / 4;
+     let values = parallel::map_reduce_chunks_mut(
+         [low_even, low_odd, high_even, high_odd],
+         [BITS; 4],
+@@ -231,7 +264,7 @@
+             bind_row(even, even_high, challenge);
+             bind_row(odd, odd_high, challenge);
+             let (zero, infinity) = summand.pair(even, odd);
+-            let weight = eq[reverse_row(index, groups)];
++            let weight = eq[reverse_row(physical_row(index, sparse), groups)];
+             acc.0 ^= zero.mul_unreduced(weight);
+             acc.1 ^= infinity.mul_unreduced(weight);
+         },
+@@ -338,4 +371,107 @@
+             }
+         }
+     }
+-}
++
++    #[test]
++    fn omitted_segments_match_dense_values_including_the_last_three_rows() {
++        let mut rng = Rng::new(18931);
++        let claim = Claim {
++            mu: [F128::ZERO; PACK],
++            point: Vec::new(),
++            weights: rng.ext_vec(BITS),
++        };
++        let summand = Summand::new(&claim, rng.ext());
++        for bits in 2..=9 {
++            let count = 1 << bits;
++            let mut original = rng.ext_vec(count * BITS);
++            original[3 * count / 4 * BITS..].fill(F128::ZERO);
++            for challenge in [F128::ZERO, F128::ONE, rng.ext()] {
++                let mut dense = original.clone();
++                let mut bank = vec![F128::ZERO; live_rows(count, true) * BITS];
++                for (p, row) in original.chunks_exact(BITS).enumerate() {
++                    let index = reverse_row(p, count);
++                    if index % 4 == 3 { continue; }
++                    let start = live_rows(index, true) * BITS;
++                    bank[start..][..BITS].copy_from_slice(row);
++                }
++                let mut active = &mut bank[..];
++                while dense.len() > BITS {
++                    let expected: Vec<F128> = dense.chunks_exact(2 * BITS).flat_map(|pair| {
++                        let (low, high) = pair.split_at(BITS);
++                        low.iter().zip(high).map(|(&l, &h)| l + challenge * (l + h))
++                    }).collect();
++                    let pairs = expected.len() / (2 * BITS);
++                    let eq = rng.ext_vec(pairs);
++                    let mut scores = (F128::ZERO, F128::ZERO);
++                    for (weight, pair) in eq.iter().zip(expected.chunks_exact(2 * BITS)) {
++                        let (low, high) = pair.split_at(BITS);
++                        let (zero, infinity) = summand.pair(low, high);
++                        scores.0 += *weight * zero;
++                        scores.1 += *weight * infinity;
++                    }
++                    let logical_half = expected.len() / BITS;
++                    let half = live_rows(logical_half, true) * BITS;
++                    let frozen = active[half..].to_vec();
++                    assert_eq!(fold_active(&summand, active, challenge, &eq), scores);
++                    assert_eq!(&active[half..], frozen);
++                    active = &mut active[..half];
++                    for (p, row) in expected.chunks_exact(BITS).enumerate() {
++                        let index = reverse_row(p, logical_half);
++                        if index % 4 == 3 {
++                            assert!(row.iter().all(|&value| value == F128::ZERO));
++                            continue;
++                        }
++                        let start = live_rows(index, true) * BITS;
++                        assert_eq!(&active[start..][..BITS], row);
++                    }
++                    dense = expected;
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn omitted_segments_preserve_the_exceptional_coordinate() {
++        let mut rng = Rng::new(3);
++        let (rows, kappa) = (8, rng.ext());
++        let mut table = rng.ext_vec(rows * BITS);
++        table[3 * rows / 4 * BITS..].fill(F128::ZERO);
++        let mut claim = Claim {
++            mu: [F128::ZERO; PACK],
++            point: rng.ext_vec(SKIP + 3),
++            weights: rng.ext_vec(BITS),
++        };
++        for zero in SKIP..claim.point.len() {
++            claim.point[zero] = F128::ZERO;
++            let summand = Summand::new(&claim, kappa);
++            let rows: Vec<&[F128]> = table.chunks(BITS).collect();
++            let at = |row: &[F128]| summand.pair(row, row).0;
++            let value = eq_table(&claim.point[SKIP..])
++                .iter()
++                .zip(&rows)
++                .map(|(&eq, row)| eq * at(row))
++                .sum();
++            let eq = eq_table(&claim.point[SKIP + 1..]);
++            let pairs = eq.iter().zip(rows.chunks(2)).map(|(&eq, p)| {
++                let (zero, infinity) = summand.pair(p[0], p[1]);
++                (eq * zero, eq * infinity)
++            });
++            let values = pairs.fold((F128::ZERO, F128::ZERO), |a, b| (a.0 + b.0, a.1 + b.1));
++            let count = table.len() / BITS;
++            let mut tables = Tables(vec![F128::ZERO; live_rows(count, true) * BITS]);
++            for (p, row) in table.chunks_exact(BITS).enumerate() {
++                let index = reverse_row(p, count);
++                if index % 4 == 3 { continue; }
++                let start = live_rows(index, true) * BITS;
++                tables.0[start..][..BITS].copy_from_slice(row);
++            }
++            let mut sumcheck = Sumcheck {
++                value,
++                point: Vec::new(),
++            };
++            let mut ps = ProverState::from_label(b"rounds");
++            let folded = prove_rounds(&mut ps, &claim, &summand, values, &mut tables, &mut sumcheck);
++            assert_eq!(sumcheck.value, at(&folded), "coordinate {zero}");
++        }
++    }
++}
