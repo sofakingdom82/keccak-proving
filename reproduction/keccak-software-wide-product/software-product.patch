@@ -1,0 +1,156 @@
+--- a/crates/stable_prover/primitives/src/field/lanes/portable.rs
++++ b/crates/stable_prover/primitives/src/field/lanes/portable.rs
+@@ -5,6 +5,153 @@
+ use super::Linear16;
+ use crate::field::{F64, F128, F128Unreduced};
+ 
++#[cfg(target_arch = "x86_64")]
++mod software_x86 {
++    // Each word contains one binary digit per nibble. Integer multiplication therefore computes
++    // the ordinary convolution in radix 16. With at most 15 source digits, no nibble can carry.
++    const NIBBLES: u64 = 0x1111_1111_1111_1111;
++    const OUTPUT_NIBBLES: u128 = 0x1111_1111_1111_1111_1111_1111_1111_1111;
++
++    #[inline(always)]
++    const fn sparse_product<const REPAIR: bool>(a: u64, b: u64) -> u128 {
++        let parity = ((a as u128) * (b as u128)) & OUTPUT_NIBBLES;
++        if REPAIR {
++            // Only the all-ones inputs generate a coefficient of 16. Its carry changes the
++            // parities at digit indices 16 and 17, then stops.
++            let full = 0u128.wrapping_sub(((a & b) == NIBBLES) as u128);
++            parity ^ (full & (0x11_u128 << 64))
++        } else {
++            parity
++        }
++    }
++
++    #[inline(always)]
++    const fn two_residues<const REPAIR: bool>(a: u64, b: u64, c: u64, d: u64) -> u128 {
++        let low = sparse_product::<REPAIR>(a, c);
++        let high = sparse_product::<REPAIR>(b, d);
++        let cross = sparse_product::<REPAIR>(a ^ b, c ^ d) ^ low ^ high;
++        low ^ (cross << 2) ^ (high << 4)
++    }
++
++    #[inline(always)]
++    const fn interleaved<const REPAIR: bool>(a: u64, b: u64) -> u128 {
++        let a0 = a & NIBBLES;
++        let a1 = (a >> 1) & NIBBLES;
++        let a2 = (a >> 2) & NIBBLES;
++        let a3 = (a >> 3) & NIBBLES;
++        let b0 = b & NIBBLES;
++        let b1 = (b >> 1) & NIBBLES;
++        let b2 = (b >> 2) & NIBBLES;
++        let b3 = (b >> 3) & NIBBLES;
++        let even = two_residues::<REPAIR>(a0, a2, b0, b2);
++        let odd = two_residues::<REPAIR>(a1, a3, b1, b3);
++        let mixed = two_residues::<REPAIR>(a0 ^ a1, a2 ^ a3, b0 ^ b1, b2 ^ b3) ^ even ^ odd;
++        even ^ (mixed << 1) ^ (odd << 2)
++    }
++
++    #[inline(always)]
++    const fn top_digits(a: u64, b: u64) -> u128 {
++        let word = b as u128;
++        let mut correction = 0;
++        let mut shift = 60;
++        while shift < 64 {
++            correction ^= (word << shift) & 0u128.wrapping_sub(((a >> shift) & 1) as u128);
++            shift += 1;
++        }
++        correction
++    }
++
++    /// The full 128-bit binary polynomial product on targets without a carryless multiplier.
++    pub const fn mul_wide(a: u64, b: u64) -> u128 {
++        let low = interleaved::<false>(a & 0x0fff_ffff_ffff_ffff, b);
++        low ^ top_digits(a, b)
++    }
++
++
++
++    #[cfg(test)]
++    mod software_product_tests {
++        use super::*;
++        use crate::test_rng::Rng;
++        use std::hint::black_box;
++        use std::time::Instant;
++
++        #[inline(always)]
++        fn schoolbook(a: u64, b: u64) -> u128 {
++            let mut out = 0;
++            for i in 0..64 {
++                if (a >> i) & 1 != 0 { out ^= (b as u128) << i; }
++            }
++            out
++        }
++
++        fn direct_residues(a: u64, b: u64) -> u128 {
++            let mut out = top_digits(a, b);
++            let a = a & 0x0fff_ffff_ffff_ffff;
++            for i in 0..4 {
++                for j in 0..4 {
++                    out ^= sparse_product::<false>((a >> i) & NIBBLES, (b >> j) & NIBBLES) << (i+j);
++                }
++            }
++            out
++        }
++
++        #[test]
++        fn full_width_products() {
++            let check = |a, b| {
++                let reference = schoolbook(a, b);
++                assert_eq!(mul_wide(a, b), reference);
++                assert_eq!(interleaved::<true>(a, b), reference);
++                assert_eq!(direct_residues(a, b), reference);
++            };
++            let mut rng = Rng::new(461183);
++            for i in 0..64 {
++                for j in 0..64 { check(1 << i, 1 << j); }
++            }
++            for a in 0..16 {
++                for b in 0..16 {
++                    check(a * NIBBLES, b * NIBBLES);
++                }
++            }
++            for i in 0..64 {
++                check(!(1 << i), u64::MAX);
++                check(u64::MAX, !(1 << i));
++            }
++            for _ in 0..32768 { check(rng.next_u64(), rng.next_u64()); }
++        }
++
++        #[test]
++        #[ignore = "compares ordinary-integer software implementations"]
++        fn software_product_benchmark() {
++            let mut rng = Rng::new(271856);
++            let x: Vec<(u64,u64)> = (0..4096).map(|_| (rng.next_u64(), rng.next_u64())).collect();
++            for trial in 0..24 {
++                for turn in 0..4 {
++                    let variant = (trial + if (trial / 4) % 2 == 0 { turn } else {3 - turn}) % 4;
++                    let start = Instant::now();
++                    let mut s = 0u128;
++                    for _ in 0..8 {
++                        for &(a,b) in black_box(&x) {
++                            s ^= black_box(match variant {
++                                0 => schoolbook(a,b),
++                                1 => direct_residues(a,b),
++                                2 => mul_wide(a,b),
++                                _ => interleaved::<true>(a,b),
++                            });
++                        }
++                    }
++                    black_box(s);
++                    println!("clmul {trial} {variant} {}", start.elapsed().as_nanos());
++                }
++            }
++        }
++    }
++}
++
++#[cfg(target_arch = "x86_64")]
++pub use software_x86::mul_wide;
++
++#[cfg(not(target_arch = "x86_64"))]
+ /// The carry-less product by schoolbook: `b * x^i` for every set bit `i` of `a`.
+ pub const fn mul_wide(a: u64, b: u64) -> u128 {
+     let mut acc = 0u128;
