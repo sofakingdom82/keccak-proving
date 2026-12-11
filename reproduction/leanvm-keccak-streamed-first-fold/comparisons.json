@@ -1,0 +1,100 @@
+{
+  "proofs": [
+    {
+      "case": "0-1.bin",
+      "bytes": 198720,
+      "sha256": "fef499fcfbd6284756f0bb5d13e12969efcbcc741807292b50171681d743a8d7"
+    },
+    {
+      "case": "1025-6.bin",
+      "bytes": 197408,
+      "sha256": "5614649b827f322fcbd163d4570939c7131b0497493bac1b8840010217de3c4c"
+    },
+    {
+      "case": "1100-4.bin",
+      "bytes": 201584,
+      "sha256": "f34ee3e69d77aa9961f54e1eb39222cc611fdac0e1db027f816b50accc68ca6d"
+    },
+    {
+      "case": "2048-24.bin",
+      "bytes": 207016,
+      "sha256": "3f2388166d9e3b1db676fc0705634314c70e70f51a0c4f1060240d249a309fdc"
+    },
+    {
+      "case": "257-3.bin",
+      "bytes": 180732,
+      "sha256": "d5e13d818103ecb081e0397b040848471fc0709b49c53fa422c35194eae927a5"
+    },
+    {
+      "case": "4100-8.bin",
+      "bytes": 231472,
+      "sha256": "48e8309122b88b7609955a982b5eb1e054718fa13351df6a9f734a7ef99c6656"
+    },
+    {
+      "case": "513-2.bin",
+      "bytes": 198976,
+      "sha256": "58fc5e114434b52a9485e2985bca62916af33b999b583f26517dec2e5e72d657"
+    },
+    {
+      "case": "8192-12.bin",
+      "bytes": 216240,
+      "sha256": "33f8f17aec7b6dcf244fa9b6edaed9299c85b9ad8f15c506b1fadced6cce4e8c"
+    }
+  ],
+  "native_tests": 13,
+  "bytes_compared": 1632148,
+  "bench": {
+    "full": {
+      "stored": {
+        "median_us": 315519,
+        "sample_us": [
+          315241,
+          315519,
+          317152,
+          315170,
+          316876
+        ],
+        "field_table_bytes": 39321600,
+        "checksum": "7067291911517495565943953930687328934"
+      },
+      "cached": {
+        "median_us": 484305,
+        "sample_us": [
+          488483,
+          484088,
+          501888,
+          484305,
+          484202
+        ],
+        "field_table_bytes": 19660800,
+        "checksum": "7067291911517495565943953930687328934"
+      }
+    },
+    "padded": {
+      "stored": {
+        "median_us": 131913,
+        "sample_us": [
+          134326,
+          131913,
+          132757,
+          131732,
+          131529
+        ],
+        "field_table_bytes": 39321600,
+        "checksum": "268434762234389939929303611104178401415"
+      },
+      "cached": {
+        "median_us": 201172,
+        "sample_us": [
+          200447,
+          203045,
+          199601,
+          201172,
+          204955
+        ],
+        "field_table_bytes": 19660800,
+        "checksum": "268434762234389939929303611104178401415"
+      }
+    }
+  }
+}

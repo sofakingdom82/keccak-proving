@@ -1,0 +1,106 @@
+--- a/crates/stable_prover/keccak_gkr/src/table.rs
++++ b/crates/stable_prover/keccak_gkr/src/table.rs
+@@ -657,4 +657,102 @@
+             }
+         }
+     }
+-}
++fn prior_fill(
++    layer: &Layer,
++    claim: &Claim,
++    summand: &Summand,
++    mu: &[F128; PACK],
++    challenges: &[F128],
++    tables: &mut Tables,
++) -> (F128, F128) {
++    let fold = PackFold::new(mu, challenges);
++    let eq = eq_table(&claim.point[SKIP + 1..]);
++    let (n_blocks, written) = (layer.n_blocks(), layer.written());
++    let rows = |block: &[u64], low: &mut [F128], high: &mut [F128]| {
++        fold.rows(block, [low, high]);
++        summand.pair(low, high)
++    };
++    let padding = |segment: usize| {
++        let mut out = vec![F128::ZERO; 2 * BITS];
++        let (low, high) = out.split_at_mut(BITS);
++        let values = rows(layer.state(segment, written), low, high);
++        (out, values)
++    };
++    let padding: Vec<(Vec<F128>, (F128, F128))> = match written < n_blocks {
++        true => (0..layer.segments()).map(padding).collect(),
++        false => Vec::new(),
++    };
++    let half = tables.0.len() / 2;
++    let stored_pairs = half / BITS;
++    let pair_count = stored_pairs.next_power_of_two();
++    let sparse = pair_count != stored_pairs;
++    let (low, high) = tables.0.split_at_mut(half);
++    let values = parallel::map_reduce_chunks_mut(
++        [low, high],
++        [BITS, BITS],
++        || (F128Unreduced::ZERO, F128Unreduced::ZERO),
++        |acc, index, [low, high]| {
++            let p = reverse_row(physical_row(index, sparse), pair_count);
++            let (segment, g) = (p / n_blocks, p % n_blocks);
++            let (zero, infinity) = if g < written {
++                rows(layer.state(segment, g), low, high)
++            } else {
++                low.copy_from_slice(&padding[segment].0[..BITS]);
++                high.copy_from_slice(&padding[segment].0[BITS..]);
++                padding[segment].1
++            };
++            acc.0 ^= zero.mul_unreduced(eq[p]);
++            acc.1 ^= infinity.mul_unreduced(eq[p]);
++        },
++        |a, b| (a.0 ^ b.0, a.1 ^ b.1),
++    );
++    (values.0.reduce(), values.1.reduce())
++}
++
++    #[test]
++    #[ignore = "measure the first post-skip round with the same block stream"]
++    fn measure_first_round() {
++        use crate::witness::Witness;
++        use primitives::field::F64;
++        use std::hint::black_box;
++        use std::time::Instant;
++        parallel::set_num_threads(4);
++        let mut rng = Rng::new(72717);
++        let n = 16384;
++        let all = std::env::var("FULL_BATCH").is_ok();
++        let stored = std::env::var("STORED_TABLE").is_ok();
++        let inputs = if all { n } else { n/4+1 };
++        let shape = Shape::new(n, 1);
++        let lanes: Vec<[u64; 25]> = (0..inputs).map(|_| std::array::from_fn(|_| rng.next_u64())).collect();
++        let mut committed = vec![F64(0); 1 << shape.stack_log()];
++        let witness = Witness::generate(shape, &lanes, &mut committed);
++        drop(committed);
++        drop(lanes);
++        let layer = Layer::new(&witness, 0);
++        let mu = std::array::from_fn(|_| rng.ext());
++        let skip = rng.ext_vec(SKIP);
++        let claim = Claim {mu, weights: rng.ext_vec(BITS), point: rng.ext_vec(shape.pack_vars()+shape.seg_log())};
++        let summand = Summand::new(&claim, rng.ext());
++        let c = rng.ext();
++        let eq = eq_table(&claim.point[SKIP+2..]);
++        let cells = shape.segments()*shape.n_blocks()*BITS;
++        let mut bank = Tables(vec![F128::ZERO; if stored {2*cells} else {cells}]);
++        for iter in 0..6 {
++            let before = Instant::now();
++            let (z, inf, next) = if stored {
++                let (z, inf) = prior_fill(&layer, &claim, &summand, &mu, &skip, &mut bank);
++                let next = fold_active(&summand, &mut bank.0, c, &eq);
++                (z, inf, next)
++            } else {
++                let pack = PackFold::new(&mu, &skip);
++                let (z, inf, one) = first_scores(&layer, &claim, &summand, &pack, &mut bank);
++                assert!(one.is_none());
++                let next = fill_bound(&layer, &claim, &summand, &pack, c, &mut bank);
++                (z, inf, next)
++            };
++            let elapsed = before.elapsed().as_micros();
++            let checksum = black_box(z + inf + next.0 + next.1 + bank.0[0]);
++            println!("firstfold {stored} {inputs} {iter} {elapsed} {} {}", bank.0.len()*16, u128::from(checksum));
++        }
++    }
++}
