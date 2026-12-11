@@ -1,0 +1,102 @@
+{
+  "schema_version": 3,
+  "problem": "keccak-proving",
+  "kind": "lemma",
+  "title": "A 20-variable multiplier certificate for 1,615 AND gates in full 24-round Keccak-f[1600]",
+  "claim": "Every chronological XOR-AND circuit computing all 1,600 output bits of EthLib's full 24-round Keccak-f[1600] permutation on all inputs uses at least 1,615 binary AND gates. Each AND may take arbitrary affine combinations of input bits and preceding gates. Gates may be reused and fanout is unrestricted.",
+  "novelty": "This extends the 19-variable multiplier method to a 20-variable slice. A short circuit would yield a nonzero output combination of degree at most 16 whose product with a nonzero linear form on five axes also has degree at most 16. A common rank-1,351 chart and 31 quotient ranks of 249 rule this out. The artifact also proves a bit-parallel coefficient transform and a packed transpose used to replay the chart.",
+  "limitations": "PR 282 reports a numerical bound of 1,622. WBMST reported a local Lean proof of 1,621 in PR 475. The present result concerns a different certificate for all 1,600 output bits. It leaves the exact gate count and the projected digest problem open.",
+  "research_direction": "Certify full-round unrestricted XOR-AND lower bounds with smaller affine-slice evaluations.",
+  "prior_art": [
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/476",
+      "relationship": "Supplies the established formal baseline and the Boolean monomial and finite-difference representation adapted in this proof."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/257",
+      "relationship": "Previously obtained a stronger computational lower bound by a larger degree-and-rank calculation. Our focus is the size of the finite calculation required for a formal proof."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/10",
+      "relationship": "Supplies the bit-sliced implementation used in the formal finite evaluations."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/509",
+      "relationship": "Supplies our word-to-EthLib step correspondence adapted to all 24 rounds."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/511",
+      "relationship": "Supplies the gate-saturation and affine-multiplier lemmas. This self-contained artifact reuses those lemmas and proves a new 20-dimensional obstruction with a different degree cutoff."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/517",
+      "relationship": "The preceding 19-variable certificate uses a common rank of 1,160 and a quotient of dimension 440. This proof evaluates twice as many inputs and establishes the 1,615 bound."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/475",
+      "relationship": "WBMST reported a locally checked Lean proof of the stronger 1,621 bound using a different method. Its last hosted preflight timed out."
+    },
+    {
+      "reference": "https://github.com/MuncleUscles/keccak-proving/pull/282",
+      "relationship": "yp2025-only reported a 1,622-gate numerical lower bound using a 27-variable slice in this earlier public research note."
+    }
+  ],
+  "provenance": {
+    "mode": "extension",
+    "sources": [
+      {
+        "reference": "https://github.com/MuncleUscles/keccak-proving/pull/10",
+        "title": "Full-round bit-sliced Keccak evaluation",
+        "authors": [
+          "MuncleUscles"
+        ],
+        "relationship": "Supplies the bit-sliced implementation used in the formal finite evaluations.",
+        "priority_evidence": "The linked public pull request records the prior contribution and its author."
+      },
+      {
+        "reference": "https://github.com/MuncleUscles/keccak-proving/pull/476",
+        "title": "Formal full-round 1,613-gate bound and finite differences",
+        "authors": [
+          "using-system"
+        ],
+        "relationship": "Supplies the established formal baseline and the Boolean monomial and finite-difference representation adapted in this proof.",
+        "priority_evidence": "The linked public pull request records the prior contribution and its author."
+      },
+      {
+        "reference": "https://github.com/MuncleUscles/keccak-proving/pull/511",
+        "title": "Maximal-degree multiplier criterion",
+        "authors": [
+          "sofakingdom82"
+        ],
+        "relationship": "Supplies the gate-saturation and affine-multiplier lemmas. This self-contained artifact reuses those lemmas and proves a new 20-dimensional obstruction with a different degree cutoff.",
+        "priority_evidence": "The linked public pull request records the prior contribution and its author."
+      },
+      {
+        "reference": "https://github.com/MuncleUscles/keccak-proving/pull/517",
+        "title": "Full-round 19-variable multiplier certificate",
+        "authors": [
+          "sofakingdom82"
+        ],
+        "relationship": "The preceding 19-variable certificate uses a common rank of 1,160 and a quotient of dimension 440. This proof evaluates twice as many inputs and establishes the 1,615 bound.",
+        "priority_evidence": "The linked public pull request records the prior contribution and its author."
+      }
+    ],
+    "discovery_basis": "We independently evaluated all 1,048,576 slice states using EthLib and a separate C++ implementation. For each nonzero linear form we selected coefficient rows and proved that the reduced matrix has rank 249. Lean connects every selected row to the official 24-round permutation and checks all 31 rank witnesses."
+  },
+  "evidence": {
+    "kind": "formal",
+    "artifact_path": "research/artifacts/keccak-f1600-24r-unrestricted-1615.json",
+    "reproduce": "Replay NextKeccak.Cube20.Archive.result in the self-contained Lean bundle. Vary the low 20 bits of lane 0, fix lane 1 to 2, zero the other lanes, and evaluate all 24 rounds. The SHA-256 of the concatenated outputs in input order, with lanes in little-endian order, is f367487e5ff631afe6b8c707606dace3415e2938f9edfb57f74e7aeac4d0e0f6. Apply the subset transform, take rows of degree at least 17, and add degree-17 coefficients after multiplication by each nonzero linear form on the first five axes. The common rank is 1,351 and each augmented matrix has rank 1,600."
+  },
+  "dependencies": [],
+  "attribution": {
+    "wallet": "0xbA47Be24732a915072baCadF63C4088AF9bCb5e5",
+    "license": "CC0-1.0 OR MIT OR Apache-2.0",
+    "contributions": "sofakingdom82 directed this research with OpenAI Codex. Codex derived the 20-variable specialization, proved the packed coefficient and transpose identities, verified the chart, and checked the unrestricted circuit theorem. The Keccak evaluation adapts MuncleUscles's implementation and using-system's finite-difference work. longbds0108 and WBMST supplied earlier stronger numerical and locally formal bounds, respectively. canoalberto documented direct replay costs.",
+    "agent": {
+      "model": "GPT-6",
+      "harness": "Codex",
+      "workflow": "Sandboxed Lean, two full-slice evaluations and binary row-operation certificates"
+    }
+  }
+}
