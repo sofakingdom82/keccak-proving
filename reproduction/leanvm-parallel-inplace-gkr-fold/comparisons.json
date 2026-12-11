@@ -1,0 +1,69 @@
+{
+  "bytes": 1632148,
+  "proofs": [
+    {
+      "depth": 1,
+      "inputs": 0,
+      "bytes": 198720,
+      "sha256": "fef499fcfbd6284756f0bb5d13e12969efcbcc741807292b50171681d743a8d7",
+      "reference_median_us": 136503,
+      "candidate_median_us": 135372
+    },
+    {
+      "depth": 2,
+      "inputs": 513,
+      "bytes": 198976,
+      "sha256": "58fc5e114434b52a9485e2985bca62916af33b999b583f26517dec2e5e72d657",
+      "reference_median_us": 142612,
+      "candidate_median_us": 141360
+    },
+    {
+      "depth": 3,
+      "inputs": 257,
+      "bytes": 180732,
+      "sha256": "d5e13d818103ecb081e0397b040848471fc0709b49c53fa422c35194eae927a5",
+      "reference_median_us": 74773,
+      "candidate_median_us": 72908
+    },
+    {
+      "depth": 4,
+      "inputs": 1100,
+      "bytes": 201584,
+      "sha256": "f34ee3e69d77aa9961f54e1eb39222cc611fdac0e1db027f816b50accc68ca6d",
+      "reference_median_us": 286441,
+      "candidate_median_us": 282706
+    },
+    {
+      "depth": 6,
+      "inputs": 1025,
+      "bytes": 197408,
+      "sha256": "5614649b827f322fcbd163d4570939c7131b0497493bac1b8840010217de3c4c",
+      "reference_median_us": 247901,
+      "candidate_median_us": 242994
+    },
+    {
+      "depth": 8,
+      "inputs": 4100,
+      "bytes": 231472,
+      "sha256": "48e8309122b88b7609955a982b5eb1e054718fa13351df6a9f734a7ef99c6656",
+      "reference_median_us": 614505,
+      "candidate_median_us": 613861
+    },
+    {
+      "depth": 12,
+      "inputs": 8192,
+      "bytes": 216240,
+      "sha256": "33f8f17aec7b6dcf244fa9b6edaed9299c85b9ad8f15c506b1fadced6cce4e8c",
+      "reference_median_us": 810330,
+      "candidate_median_us": 835888
+    },
+    {
+      "depth": 24,
+      "inputs": 2048,
+      "bytes": 207016,
+      "sha256": "3f2388166d9e3b1db676fc0705634314c70e70f51a0c4f1060240d249a309fdc",
+      "reference_median_us": 224684,
+      "candidate_median_us": 226348
+    }
+  ]
+}
