@@ -1,0 +1,44 @@
+--- a/crates/stable_prover/keccak_gkr/src/layer.rs
++++ b/crates/stable_prover/keccak_gkr/src/layer.rs
+@@ -255,6 +255,10 @@
+     }
+ }
+ 
++
++#[cfg(test)]
++#[path = "position_554_control.rs"]
++mod prior554;
+ #[cfg(test)]
+ mod position_tests {
+     use super::*;
+@@ -377,4 +381,29 @@
+             }
+         }
+     }
+-}
++
++    #[test]
++    #[ignore = "paired comparison with public PR 554 from its immutable reproduction patch"]
++    fn compare_554() {
++        use std::{hint::black_box, time::Instant};
++        for seed in 1..=15 {
++            let (w, t, k) = fixture(359 + seed);
++            let mut controls = None;
++            for compact in [seed % 2 == 0, seed % 2 != 0] {
++                let run = if compact { super::prove_positions } else { super::prior554::prove_positions };
++                let mut ns = 0u128;
++                for _ in 0..64 {
++                    let mut ps = ProverState::from_label(b"position-compact-v-shared");
++                    let input = t.clone();
++                    let start = Instant::now();
++                    let result = run(&mut ps, black_box(&w), input, k);
++                    ns += start.elapsed().as_nanos();
++                    let returned = (result, ps.sample());
++                    if let Some(want) = &controls { assert_eq!(&returned, want); }
++                    else { controls = Some(returned); }
++                }
++                println!("versus554 {seed} {compact} {ns}");
++            }
++        }
++    }
++}

@@ -1,0 +1,261 @@
+--- a/crates/stable_prover/keccak_gkr/src/layer.rs
++++ b/crates/stable_prover/keccak_gkr/src/layer.rs
+@@ -9,9 +9,9 @@
+ //! 5. `beta`, which batches what that leaves into one claim, which the linear map takes to the round's input.
+ 
+ use primitives::field::F128;
+-use primitives::multilinear::{fold, poly_eval};
++use primitives::multilinear::{interp, poly_eval};
+ use primitives::transcript::ProverState;
+-use verifier::keccak::{BITS, LOCAL_BITS, PRODUCT_BITS, along};
++use verifier::keccak::{BITS, LANE_BITS, LOCAL_BITS, PRODUCT_BITS, along};
+ 
+ use crate::protocol::{Claim, instance_weights, next_weights};
+ use crate::table::{Summand, Tables};
+@@ -155,33 +155,93 @@
+ /// position, `T` being `folded`, the state at the bound pack and segment. Returns its point and `T`, `T[j + 1]` and
+ /// `T[j + 2]` there.
+ fn prove_positions(ps: &mut ProverState, weights: &[F128], folded: Vec<F128>, kappa: F128) -> (Vec<F128>, [F128; 3]) {
+-    let cube = 1 << LOCAL_BITS;
+-    let shift = |k: usize| -> Vec<F128> {
+-        (0..cube)
+-            .map(|j| if j < BITS { folded[along(j, k)] } else { F128::ZERO })
+-            .collect()
+-    };
+-    let mut t: [Vec<F128>; 3] = [0, 1, 2].map(shift);
+-    let mut w = weights.to_vec();
+-    w.resize(cube, F128::ZERO);
++    position_challenges(weights, folded, kappa, |h| {
++        ps.add_round_poly(&h, false);
++        ps.sample()
++    })
++}
++
++const LANE_WIDTH: usize = 1 << (LOCAL_BITS - LANE_BITS);
++const LANES: usize = BITS / LANE_WIDTH;
++const LANE_CUBE: usize = 1 << LANE_BITS;
++
++fn position_challenges(
++    weights: &[F128],
++    mut state: Vec<F128>,
++    kappa: F128,
++    mut challenge: impl FnMut([F128; 4]) -> F128,
++) -> (Vec<F128>, [F128; 3]) {
++    debug_assert_eq!(state.len(), BITS);
++    debug_assert_eq!(weights.len(), BITS);
+     let mut point = Vec::with_capacity(LOCAL_BITS);
+-    for _ in 0..LOCAL_BITS {
+-        ps.add_round_poly(&position_round(&w, &t, kappa), false);
+-        let challenge = ps.sample();
+-        point.push(challenge);
+-        w = fold(&w, 1, challenge);
+-        t = t.map(|v| fold(&v, 1, challenge));
+-    }
+-    (point, t.map(|v| v[0]))
+-}
+-
+-/// The coefficients of a round of step 4 in the variable it binds, the lowest.
+-fn position_round(w: &[F128], t: &[Vec<F128>; 3], kappa: F128) -> [F128; 4] {
++
++    // Binding a bit within a lane commutes with moving the lane along its row.
++    // Keep just the unshifted state and visit shifted lane slices to form the cubic.
++    let mut span = LANE_WIDTH;
++    let c = challenge(lane_round(weights, &state, span, kappa));
++    point.push(c);
++    let mut w: Vec<_> = weights.chunks_exact(2).map(|p| interp(p[0], p[1], c)).collect();
++    bind_prefix(&mut state, c);
++    state.truncate(state.len() / 2);
++    span /= 2;
++    while span > 1 {
++        let c = challenge(lane_round(&w, &state, span, kappa));
++        point.push(c);
++        bind_prefix(&mut w, c);
++        bind_prefix(&mut state, c);
++        w.truncate(w.len() / 2);
++        state.truncate(state.len() / 2);
++        span /= 2;
++    }
++
++    // The lane coordinates do not commute with shifts. Materialize their three
++    // padded views in the consumed state's existing space for the last five rounds.
++    state.resize(3 * LANE_CUBE, F128::ZERO);
++    w.resize(LANE_CUBE, F128::ZERO);
++    let (t0, tail) = state.split_at_mut(LANE_CUBE);
++    let (t1, t2) = tail.split_at_mut(LANE_CUBE);
++    for lane in 0..LANES {
++        t1[lane] = t0[along(lane * LANE_WIDTH, 1) / LANE_WIDTH];
++        t2[lane] = t0[along(lane * LANE_WIDTH, 2) / LANE_WIDTH];
++    }
++    let mut len = LANE_CUBE;
++    while len > 1 {
++        let mut h = [F128::ZERO; 4];
++        add_pairs(&mut h, &w[..len], [t0, t1, t2], kappa);
++        let c = challenge(h);
++        point.push(c);
++        for v in [&mut w[..len], &mut t0[..len], &mut t1[..len], &mut t2[..len]] {
++            bind_prefix(v, c);
++        }
++        len /= 2;
++    }
++    (point, [t0[0], t1[0], t2[0]])
++}
++
++fn bind_prefix(v: &mut [F128], c: F128) {
++    for i in 0..v.len() / 2 {
++        v[i] = interp(v[2 * i], v[2 * i + 1], c);
++    }
++}
++
++fn lane_round(w: &[F128], state: &[F128], span: usize, kappa: F128) -> [F128; 4] {
+     let mut h = [F128::ZERO; 4];
++    for (lane, weights) in w.chunks_exact(span).enumerate() {
++        let t = [0, 1, 2].map(|k| {
++            let start = (along(lane * LANE_WIDTH, k) / LANE_WIDTH) * span;
++            &state[start..start + span]
++        });
++        add_pairs(&mut h, weights, t, kappa);
++    }
++    h
++}
++
++/// Accumulate the four cubic coefficients for all consecutive pairs in the slices.
++fn add_pairs(h: &mut [F128; 4], w: &[F128], t: [&[F128]; 3], kappa: F128) {
+     for i in 0..w.len() / 2 {
+         // Each factor as `a + b X`.
+         let line = |v: &[F128]| (v[2 * i], v[2 * i] + v[2 * i + 1]);
+-        let (w, t0, t1, t2) = (line(w), line(&t[0]), line(&t[1]), line(&t[2]));
++        let (w, t0, t1, t2) = (line(w), line(t[0]), line(t[1]), line(t[2]));
+         let u = (kappa + t1.0, t1.1);
+         let a = [
+             kappa * t0.0 + u.0 * t2.0,
+@@ -193,5 +253,128 @@
+         h[2] += w.0 * a[2] + w.1 * a[1];
+         h[3] += w.1 * a[2];
+     }
+-    h
+-}
++}
++
++#[cfg(test)]
++mod position_tests {
++    use super::*;
++    use primitives::multilinear::fold;
++    fn reference(
++        weights: &[F128],
++        folded: Vec<F128>,
++        kappa: F128,
++        mut next: impl FnMut([F128; 4]) -> F128,
++    ) -> (Vec<F128>, [F128; 3]) {
++        let cube = 1 << LOCAL_BITS;
++        let shift = |k: usize| -> Vec<F128> {
++            (0..cube)
++                .map(|j| if j < BITS { folded[along(j, k)] } else { F128::ZERO })
++                .collect()
++        };
++        let mut t: [Vec<F128>; 3] = [0, 1, 2].map(shift);
++        let mut w = weights.to_vec();
++        w.resize(cube, F128::ZERO);
++        let mut point = Vec::with_capacity(LOCAL_BITS);
++        for _ in 0..LOCAL_BITS {
++            let challenge = next(position_round(&w, &t, kappa));
++            point.push(challenge);
++            w = fold(&w, 1, challenge);
++            t = t.map(|v| fold(&v, 1, challenge));
++        }
++        (point, t.map(|v| v[0]))
++    }
++
++    /// The coefficients of a round of step 4 in the variable it binds, the lowest.
++    fn position_round(w: &[F128], t: &[Vec<F128>; 3], kappa: F128) -> [F128; 4] {
++        let mut h = [F128::ZERO; 4];
++        for i in 0..w.len() / 2 {
++            // Each factor as `a + b X`.
++            let line = |v: &[F128]| (v[2 * i], v[2 * i] + v[2 * i + 1]);
++            let (w, t0, t1, t2) = (line(w), line(&t[0]), line(&t[1]), line(&t[2]));
++            let u = (kappa + t1.0, t1.1);
++            let a = [
++                kappa * t0.0 + u.0 * t2.0,
++                kappa * t0.1 + u.0 * t2.1 + u.1 * t2.0,
++                u.1 * t2.1,
++            ];
++            h[0] += w.0 * a[0];
++            h[1] += w.0 * a[1] + w.1 * a[0];
++            h[2] += w.0 * a[2] + w.1 * a[1];
++            h[3] += w.1 * a[2];
++        }
++        h
++    }
++
++    fn fixture(seed: u64) -> (Vec<F128>, Vec<F128>, F128) {
++        let mut x = seed;
++        let mut word = || {
++            x ^= x << 13;
++            x ^= x >> 7;
++            x ^= x << 17;
++            x
++        };
++        let mut field = || F128::from_limbs([word(), word()]);
++        (
++            (0..BITS).map(|_| field()).collect(),
++            (0..BITS).map(|_| field()).collect(),
++            field(),
++        )
++    }
++
++    #[test]
++    fn every_position_cubic_and_opening_matches() {
++        for seed in [0, 1, 7, 19] {
++            let (w, t, k) = fixture(seed);
++            for fixed in [Some(F128::ZERO), Some(F128::ONE), None] {
++                let mut expected = Vec::new();
++                let mut ps = ProverState::from_label(b"position comparisons");
++                let reference_result = reference(&w, t.clone(), k, |h| {
++                    ps.add_round_poly(&h, false);
++                    let c = fixed.unwrap_or_else(|| ps.sample());
++                    expected.push((h, c));
++                    c
++                });
++                let mut seen = 0;
++                let actual = position_challenges(&w, t.clone(), k, |h| {
++                    let (want, c) = expected[seen];
++                    assert_eq!(h, want, "round {seen}, seed {seed}");
++                    seen += 1;
++                    c
++                });
++                assert_eq!(seen, LOCAL_BITS);
++                assert_eq!(reference_result, actual);
++            }
++        }
++    }
++
++    #[test]
++    #[ignore = "paired timing of the complete eleven-round position sumcheck"]
++    fn position_benchmark() {
++        use std::{hint::black_box, time::Instant};
++        let (w, t, k) = fixture(359);
++        for sample in 0..11 {
++            for shared in [sample % 2 == 0, sample % 2 != 0] {
++                let start = Instant::now();
++                let mut last = F128::ZERO;
++                for _ in 0..32 {
++                    let mut ps = ProverState::from_label(b"position benchmark");
++                    let mut next = |h: [F128; 4]| {
++                        ps.add_round_poly(&h, false);
++                        ps.sample()
++                    };
++                    let out = if shared {
++                        position_challenges(black_box(&w), t.clone(), k, &mut next)
++                    } else {
++                        reference(black_box(&w), t.clone(), k, &mut next)
++                    };
++                    last = black_box(out).1[2];
++                }
++                println!(
++                    "position {sample} {shared} {} {:?}",
++                    start.elapsed().as_nanos(),
++                    last.to_limbs()
++                );
++            }
++        }
++    }
++}
