@@ -1,0 +1,200 @@
+--- a/crates/stable_prover/keccak_gkr/src/product.rs
++++ b/crates/stable_prover/keccak_gkr/src/product.rs
+@@ -67,18 +67,44 @@
+ /// A block's sums: entry `8 PRODUCT_BYTES q + c` of `out` is the sum over positions `j` of `maps`' weights times
+ /// coefficient `c` of `chi(q, j)`. `bits` holds each run's product bits.
+ fn block_sums(maps: &[FieldMap], block: &[u64], bits: &mut [[u64; RUN_WORDS]], out: &mut [u128; SUMS]) {
++    // The software backend specializes the pinned unit and can share products for other tables.
++    const SOFTWARE: bool = cfg!(all(
++        target_arch = "x86_64",
++        not(target_feature = "pclmulqdq"),
++        not(target_feature = "vpclmulqdq")
++    ));
++    block_sums_with::<{ SOFTWARE && ONES != 0xb1b9b1 }, SOFTWARE>(maps, block, bits, out);
++}
++
++fn block_sums_with<const SHARED: bool, const SHIFT: bool>(
++    maps: &[FieldMap],
++    block: &[u64],
++    bits: &mut [[u64; RUN_WORDS]],
++    out: &mut [u128; SUMS],
++) {
+     for r in 0..5 {
+         for z in (0..64).step_by(8) {
+             // A row of five runs, which `chi` mixes.
+             let js = row_positions(r, z);
+             let e = js.map(|j| embed_run(block, j));
+-            for x in 0..5 {
+-                let bits = bits[js[x] / 8].as_chunks_mut::<PRODUCT_BYTES>().0;
+-                for (q, bits) in bits.iter_mut().enumerate() {
+-                    let product = chi(e[x][q], e[(x + 1) % 5][q], e[(x + 2) % 5][q]);
+-                    *bits = transpose_bits(product)[..PRODUCT_BYTES]
+-                        .try_into()
+-                        .expect("a product's bytes");
++            if SHARED {
++                for q in 0..PACKS {
++                    let inputs = e.each_ref().map(|lane| lane[q]);
++                    let products = chi_row::<SHIFT>(inputs);
++                    for (j, product) in js.into_iter().zip(products) {
++                        let bytes = &mut bits[j / 8][q * PRODUCT_BYTES..][..PRODUCT_BYTES];
++                        bytes.copy_from_slice(&transpose_bits(product)[..PRODUCT_BYTES]);
++                    }
++                }
++            } else {
++                for x in 0..5 {
++                    let bits = bits[js[x] / 8].as_chunks_mut::<PRODUCT_BYTES>().0;
++                    for (q, bits) in bits.iter_mut().enumerate() {
++                        let product = chi::<SHIFT>(e[x][q], e[(x + 1) % 5][q], e[(x + 2) % 5][q]);
++                        *bits = transpose_bits(product)[..PRODUCT_BYTES]
++                            .try_into()
++                            .expect("a product's bytes");
++                    }
+                 }
+             }
+         }
+@@ -89,6 +115,142 @@
+ }
+ 
+ /// The unprojected `chi` of eight packs' embeddings: `ones * (a + c) + b * c`.
+-fn chi(a: Run, b: Run, c: Run) -> Run {
+-    xor(clmul8_low([ONES; 8], xor(a, c)), clmul8_low(b, c))
+-}
++fn chi<const SHIFT: bool>(a: Run, b: Run, c: Run) -> Run {
++    xor(scale_unit::<SHIFT>(xor(a, c)), clmul8_low(b, c))
++}
++
++/// Multiplication by the pinned 13-term unit, using its three repeated bytes.
++#[inline(always)]
++fn scale_unit<const SHIFT: bool>(values: Run) -> Run {
++    if SHIFT && ONES == 0xb1b9b1 {
++        values.map(|v| {
++            let nibble = v ^ (v << 1) ^ (v << 3);
++            let byte = v ^ (nibble << 4);
++            byte ^ (byte << 8) ^ (byte << 16) ^ (v << 11)
++        })
++    } else {
++        clmul8_low([ONES; 8], values)
++    }
++}
++
++/// The square of the public embedding unit, computed once in the binary polynomial ring.
++const ONES_SQUARED: u64 = {
++    let (mut square, mut i) = (0, 0);
++    while i < 24 {
++        square |= ((ONES >> i) & 1) << (2 * i);
++        i += 1;
++    }
++    square
++};
++
++/// All five unprojected chi outputs. Each product mixes matching SIMD lanes.
++#[inline(always)]
++fn chi_row<const SHIFT: bool>([a, b, c, d, e]: [Run; 5]) -> [Run; 5] {
++    let u = [ONES; 8];
++    let ab = clmul8_low(a, b);
++    let ac_bu = clmul8_low(xor(a, c), xor(b, u));
++    let be_u = scale_unit::<SHIFT>(xor(b, e));
++    let cd = clmul8_low(c, d);
++    let bd_u = scale_unit::<SHIFT>(xor(b, d));
++    let ce_du = clmul8_low(xor(c, e), xor(d, u));
++    let au_eu = clmul8_low(xor(a, u), xor(e, u));
++    [
++        xor(ab, ac_bu),
++        xor(cd, bd_u),
++        xor(cd, ce_du),
++        xor(xor(be_u, bd_u), xor(au_eu, [ONES_SQUARED; 8])),
++        xor(ab, be_u),
++    ]
++}
++
++#[cfg(test)]
++mod shared_row_tests {
++    use super::*;
++    use primitives::test_rng::Rng;
++    use std::hint::black_box;
++    use std::time::Instant;
++
++    fn direct_row<const SHIFT: bool>(xs: [Run; 5]) -> [Run; 5] {
++        std::array::from_fn(|i| chi::<SHIFT>(xs[i], xs[(i + 1) % 5], xs[(i + 2) % 5]))
++    }
++
++    #[test]
++    fn rows_preserve_all_bilinear_coefficients() {
++        let check = |xs| {
++            let expected = direct_row::<false>(xs);
++            assert_eq!(direct_row::<true>(xs), expected);
++            assert_eq!(chi_row::<false>(xs), expected);
++            assert_eq!(chi_row::<true>(xs), expected);
++        };
++        for i in 0..120 {
++            let mut singleton = [[0; 8]; 5];
++            singleton[i / 24] = [1 << (i % 24); 8];
++            check(singleton);
++            for j in 0..=i {
++                let mut xs = [[0; 8]; 5];
++                xs[i / 24] = [1 << (i % 24); 8];
++                xs[j / 24] = xor(xs[j / 24], [1 << (j % 24); 8]);
++                check(xs);
++            }
++        }
++        let mut rng = Rng::new(83429);
++        for _ in 0..256 {
++            let xs = std::array::from_fn(|_| std::array::from_fn(|_| rng.next_u64() & 0xff_ffff));
++            check(xs);
++        }
++    }
++
++    #[test]
++    #[ignore = "paired kernel and full block timings"]
++    fn shared_product_benchmark() {
++        let mut rng = Rng::new(42015);
++        let inputs: Vec<[Run; 5]> = (0..1280)
++            .map(|_| std::array::from_fn(|_| std::array::from_fn(|_| rng.next_u64() & 0xff_ffff)))
++            .collect();
++        let block: Vec<u64> = (0..crate::witness::BLOCK_LEN).map(|_| rng.next_u64()).collect();
++        let maps: Vec<FieldMap> = (0..BITS / 8)
++            .map(|_| {
++                field_map(&std::array::from_fn(|_| {
++                    F128::from_limbs([rng.next_u64(), rng.next_u64()])
++                }))
++            })
++            .collect();
++        let mut bits = vec![[0; RUN_WORDS]; BITS / 8];
++        let mut out = Box::new([0; SUMS]);
++        let mut expected = Box::new([0; SUMS]);
++        block_sums_with::<false, false>(&maps, &block, &mut bits, &mut expected);
++        for trial in 0..24 {
++            for turn in 0..4 {
++                let variant = (trial + if (trial / 4) % 2 == 0 { turn } else { 3 - turn }) % 4;
++                let start = Instant::now();
++                for _ in 0..16 {
++                    for xs in &inputs {
++                        let xs = black_box(*xs);
++                        let ys = match variant {
++                            0 => direct_row::<false>(xs),
++                            1 => chi_row::<false>(xs),
++                            2 => direct_row::<true>(xs),
++                            _ => chi_row::<true>(xs),
++                        };
++                        black_box(ys);
++                    }
++                }
++                let row_ns = start.elapsed().as_nanos();
++                let start = Instant::now();
++                for _ in 0..6 {
++                    let f = match variant {
++                        0 => block_sums_with::<false, false>,
++                        1 => block_sums_with::<true, false>,
++                        2 => block_sums_with::<false, true>,
++                        _ => block_sums_with::<true, true>,
++                    };
++                    f(black_box(&maps), black_box(&block), &mut bits, &mut out);
++                    black_box(&out);
++                }
++                let elapsed = start.elapsed().as_nanos();
++                assert_eq!(out, expected);
++                println!("products {trial} {variant} {row_ns} {elapsed}");
++            }
++        }
++    }
++}
