@@ -1,0 +1,367 @@
+--- a/crates/stable_prover/keccak_gkr/src/layer.rs
++++ b/crates/stable_prover/keccak_gkr/src/layer.rs
+@@ -74,13 +74,15 @@
+     witness: &'a Witness,
+     /// Per segment, the round whose `chi` its claim is on.
+     rounds: Vec<usize>,
++    restored: Vec<Option<Vec<Vec<u64>>>>,
+ }
+ 
+ impl<'a> Layer<'a> {
+     fn new(witness: &'a Witness, step: usize) -> Self {
+         let shape = witness.shape;
+-        let rounds = (0..shape.segments()).map(|m| shape.round(m, step)).collect();
+-        Self { witness, rounds }
++        let rounds: Vec<_> = (0..shape.segments()).map(|m| shape.round(m, step)).collect();
++        let restored = rounds.iter().map(|&r| witness.restore(r)).collect();
++        Self { witness, rounds, restored }
+     }
+ 
+     pub fn segments(&self) -> usize {
+@@ -101,12 +103,17 @@
+     }
+ 
+     /// Block `g` of segment `segment`'s state, sliced: the padding block for every `g` past the written ones.
+-    pub fn state(&self, segment: usize, g: usize) -> &'a [u64] {
+-        self.witness.layer(self.rounds[segment], g)
++    pub fn state(&self, segment: usize, g: usize) -> &[u64] {
++        assert!(g < self.n_blocks());
++        let held = g.min(self.written());
++        match &self.restored[segment] {
++            Some(blocks) => &blocks[held],
++            None => self.witness.saved(self.rounds[segment], held),
++        }
+     }
+ 
+     /// Task `held * segment + g`'s block.
+-    pub fn task(&self, task: usize) -> &'a [u64] {
++    pub fn task(&self, task: usize) -> &[u64] {
+         let held = self.witness.held();
+         self.state(task / held, task % held)
+     }
+@@ -195,3 +202,57 @@
+     }
+     h
+ }
++
++#[cfg(test)]
++mod compact_tests {
++    use super::Layer;
++    use crate::witness::{BLOCK, BLOCK_LEN, Shape, Witness, run_block};
++    use primitives::field::F64;
++    use primitives::test_rng::Rng;
++
++    #[test]
++    fn every_slice_and_peak_matches_the_pinned_layout() {
++        let mut rng = Rng::new(895991);
++        let mut checked = 0;
++        for (depth, peak, restores) in [(1,24,0),(2,19,10),(3,16,12),(4,16,11),
++                                       (6,15,11),(8,15,11),(12,14,11),(24,13,12)] {
++            let shape = Shape::new(2048, depth);
++            let n = shape.n();
++            // Nonzero arbitrary lanes *after* the last real input in a written
++            // block expose incorrect implicit-zero assumptions in from_committed.
++            let committed: Vec<F64> = (0..25*n).map(|_| F64(rng.next_u64())).collect();
++            for instances in [0,1,511,512,513,1024,1025,1537,2048] {
++                let actual = Witness::from_committed(shape, instances, &committed);
++                let held = actual.held();
++                let reference: Vec<_> = (0..held).map(|g| {
++                    let inputs: Vec<_> = if g < actual.written {
++                        (g*BLOCK..(g+1)*BLOCK)
++                            .map(|i| std::array::from_fn(|lane| committed[lane*n+i].0)).collect()
++                    } else { Vec::new() };
++                    run_block(depth, &inputs, true).1
++                }).collect();
++                let retained: usize = actual.blocks.iter().map(Vec::capacity).sum();
++                assert_eq!(retained, (24-restores)*held*BLOCK_LEN);
++                let mut max_words = retained;
++                let mut restored_words = 0;
++                for step in 0..depth {
++                    let layer = Layer::new(&actual, step);
++                    let active: usize = layer.restored.iter().flatten().flatten().map(Vec::capacity).sum();
++                    max_words = max_words.max(retained + active);
++                    restored_words += active;
++                    for m in 0..shape.segments() {
++                        let start = shape.round(m, step) * BLOCK_LEN;
++                        for g in 0..shape.n_blocks() {
++                            let expected = &reference[g.min(actual.written)][start..][..BLOCK_LEN];
++                            assert!(layer.state(m, g) == expected, "d={depth} n={instances} step={step} m={m} g={g}");
++                            checked += BLOCK_LEN;
++                        }
++                    }
++                }
++                assert_eq!(max_words, peak*held*BLOCK_LEN);
++                assert_eq!(restored_words, restores*held*BLOCK_LEN);
++            }
++        }
++        println!("matched {checked} u64 layer words, 72 batch/depth combinations, including arbitrary partial-block tails");
++    }
++}
+--- a/crates/stable_prover/keccak_gkr/src/witness.rs
++++ b/crates/stable_prover/keccak_gkr/src/witness.rs
+@@ -6,7 +6,7 @@
+ 
+ use primitives::field::F64;
+ use primitives::hash::positions::{iota_bit, linear};
+-use primitives::hash::{ROUNDS, STATE_LANES};
++use primitives::hash::{PI, RC, RHO, ROUNDS, STATE_LANES};
+ use verifier::keccak::{BITS, along};
+ 
+ use crate::kernels::xor;
+@@ -83,9 +83,9 @@
+ /// Every round's state before `chi`, sliced, block by block.
+ pub struct Witness {
+     pub shape: Shape,
+-    /// The blocks holding inputs, then the padding block if any block follows them, which every later one equals:
+-    /// per block, every round's sliced state, round `r` at `r * BLOCK_LEN`, the input state being round 0.
++    /// Retained pre-chi slices for the written blocks and the shared padding block.
+     pub(crate) blocks: Vec<Vec<u64>>,
++    pub(crate) layout: TraceLayout,
+     /// The blocks holding inputs: every later one is the padding block, each instance of which is the all-zero input.
+     pub(crate) written: usize,
+ }
+@@ -210,6 +210,120 @@
+     });
+ }
+ 
++#[derive(Clone, Copy)]
++pub(crate) enum TraceLayout {
++    // Bit (r-1) is set if round r is restored from its predecessor.
++    Retained { omitted: u32 },
++    #[cfg(test)]
++    Original,
++}
++
++impl TraceLayout {
++    fn for_depth(depth: usize) -> Self {
++        let mut omitted = 0;
++        for r in 1..=ROUNDS {
++            let even = r.is_multiple_of(2);
++            let restore = match depth {
++                1 => false,
++                2 => (even && r <= 10) || (!even && (13..=21).contains(&r)),
++                3 | 24 => even,
++                4 | 6 | 12 => (even && r <= 12) || (!even && r >= 15),
++                8 => (even && r <= 16) || (!even && r >= 19),
++                _ => unreachable!("depth divides 24"),
++            };
++            if restore { omitted |= 1 << (r - 1); }
++        }
++        Self::Retained { omitted }
++    }
++
++    fn index(self, round: usize) -> Option<usize> {
++        match self {
++            Self::Retained { omitted } => {
++                let offset = round.checked_sub(1)?;
++                let bit = 1 << offset;
++                (omitted & bit == 0).then(|| offset - (omitted & (bit-1)).count_ones() as usize)
++            }
++            #[cfg(test)]
++            Self::Original => Some(round),
++        }
++    }
++}
++
++// Evaluate one pre-chi z-slice after chi and iota, with its five column parities.
++fn finish_slice(u: &[Word], z: usize, rc: u64) -> ([Word; STATE_LANES], [Word; 5]) {
++    let mut lanes = [[0; BLOCK_WORDS]; STATE_LANES];
++    let mut parity = [[0; BLOCK_WORDS]; 5];
++    for lane in 0..STATE_LANES {
++        let pos = 64 * lane + z;
++        let (b, c) = (along(pos, 1), along(pos, 2));
++        let flipped = lane == 0 && rc >> z & 1 != 0;
++        for k in 0..BLOCK_WORDS {
++            let word = u[pos][k] ^ (!u[b][k] & u[c][k]);
++            lanes[lane][k] = if flipped { !word } else { word };
++            parity[lane % 5][k] ^= lanes[lane][k];
++        }
++    }
++    (lanes, parity)
++}
++
++// Theta at bit z uses columns z and z-1. Keep the previous five parities
++// across the z sweep, applying rho and pi directly to the final destination.
++fn next_prechi(u: &[Word], round: usize, out: &mut [Word]) {
++    let rc = RC[round - 1];
++    let (_, mut previous) = finish_slice(u, 63, rc);
++    for z in 0..64 {
++        let (lanes, current) = finish_slice(u, z, rc);
++        for lane in 0..STATE_LANES {
++            let x = lane % 5;
++            let dest = 64 * PI[lane] + (z + RHO[lane] as usize) % 64;
++            for k in 0..BLOCK_WORDS {
++                out[dest][k] = lanes[lane][k] ^ current[(x + 4) % 5][k] ^ previous[(x + 1) % 5][k];
++            }
++        }
++        previous = current;
++    }
++}
++
++fn retained_block(shape: Shape, block: usize, written: usize, committed: &[F64], layout: TraceLayout) -> Vec<u64> {
++    let slices = (1..=ROUNDS).filter(|&r| layout.index(r).is_some()).count();
++    let last = (1..=ROUNDS).rfind(|&r| layout.index(r).is_some()).expect("round one is retained");
++    let mut trace = vec![0; slices * BLOCK_LEN];
++    let mut state = vec![[0; BLOCK_WORDS]; BITS];
++    if block < written {
++        for lane in 0..STATE_LANES {
++            for w in 0..BLOCK_WORDS {
++                let start = lane * shape.n() + block * BLOCK + 64 * w;
++                let mut rows = std::array::from_fn(|i| committed[start + i].0);
++                transpose64(&mut rows);
++                for (z, column) in rows.into_iter().enumerate() {
++                    state[64 * lane + z][w] = column;
++                }
++            }
++        }
++    }
++    // Reuse the one input buffer whenever a slice is skipped. The layout
++    // never skips consecutive rounds, so source and destination are disjoint.
++    linear(&state, trace[..BLOCK_LEN].as_chunks_mut::<BLOCK_WORDS>().0, xor);
++    let mut used = 1;
++    let mut previous_stored = true;
++    for round in 2..=last {
++        let (saved, remaining) = trace.split_at_mut(used * BLOCK_LEN);
++        let previous = saved[saved.len()-BLOCK_LEN..].as_chunks::<BLOCK_WORDS>().0;
++        if layout.index(round).is_some() {
++            let source = if previous_stored { previous } else { &state };
++            next_prechi(source, round-1, remaining[..BLOCK_LEN].as_chunks_mut::<BLOCK_WORDS>().0);
++            used += 1;
++            previous_stored = true;
++        } else {
++            debug_assert!(previous_stored);
++            next_prechi(previous, round-1, &mut state);
++            previous_stored = false;
++        }
++    }
++    debug_assert_eq!(used, slices);
++    trace
++}
++
+ impl Witness {
+     /// [`commit_states`] over the first `slots * n` words of `committed`, then the witness rebuilt from them.
+     pub fn generate(shape: Shape, inputs: &[[u64; STATE_LANES]], committed: &mut [F64]) -> Self {
+@@ -227,19 +341,9 @@
+         assert!(instances <= n && committed.len() >= STATE_LANES * n);
+         let written = instances.div_ceil(BLOCK);
+         let held = written + usize::from(written < shape.n_blocks());
+-        let blocks = parallel::map_collect(held, |g| {
+-            // Slot `l` holds lane `l` of every input, a word per instance. A step past the last
+-            // input reads the all-zero input the block pads with.
+-            let inputs: Vec<[u64; STATE_LANES]> = if g < written {
+-                (g * BLOCK..(g + 1) * BLOCK)
+-                    .map(|i| std::array::from_fn(|lane| committed[lane * n + i].0))
+-                    .collect()
+-            } else {
+-                Vec::new()
+-            };
+-            run_block(shape.depth, &inputs, true).1
+-        });
+-        Self { shape, blocks, written }
++        let layout = TraceLayout::for_depth(shape.depth());
++        let blocks = parallel::map_collect(held, |g| retained_block(shape, g, written, committed, layout));
++        Self { shape, blocks, written, layout }
+     }
+ 
+     /// The blocks held: those written, then the padding block if any block follows them.
+@@ -247,11 +351,24 @@
+         self.blocks.len()
+     }
+ 
+-    /// Block `g` of the state round `round` applies `chi` to, rounds counted from 1, or of the
+-    /// input state for `round` 0, sliced.
+-    pub(crate) fn layer(&self, round: usize, g: usize) -> &[u64] {
+-        assert!(g < self.shape.n_blocks(), "a block of the batch");
+-        &self.blocks[g.min(self.written)][round * BLOCK_LEN..][..BLOCK_LEN]
++    /// A stored pre-chi slice of one held block.
++    pub(crate) fn saved(&self, round: usize, g: usize) -> &[u64] {
++        let index = self.layout.index(round).expect("a retained pre-chi round");
++        &self.blocks[g][index * BLOCK_LEN..][..BLOCK_LEN]
++    }
++
++    /// Materialize an omitted slice once for this prover layer. All consumers
++    /// of product, skip and table read the same result.
++    pub(crate) fn restore(&self, round: usize) -> Option<Vec<Vec<u64>>> {
++        if self.layout.index(round).is_some() {
++            return None;
++        }
++        Some(parallel::map_collect(self.held(), |g| {
++            let previous = self.saved(round - 1, g).as_chunks::<BLOCK_WORDS>().0;
++            let mut next = vec![0; BLOCK_LEN];
++            next_prechi(previous, round - 1, next.as_chunks_mut::<BLOCK_WORDS>().0);
++            next
++        }))
+     }
+ }
+ 
+--- a/crates/stable_prover/keccak_gkr/src/tests.rs
++++ b/crates/stable_prover/keccak_gkr/src/tests.rs
+@@ -143,6 +143,7 @@
+         shape,
+         blocks,
+         written: shape.n_blocks(),
++        layout: crate::witness::TraceLayout::Original,
+     }
+ }
+ 
+@@ -151,7 +152,7 @@
+ #[test]
+ fn padding_proves_as_the_blocks_it_stands_for() {
+     let mut rng = Rng::new(79);
+-    for (n, depth) in [(0, 12), (300, 24), (1100, 8), (2600, 12), (4700, 6)] {
++    for (n, depth) in [(257, 1), (513, 2), (1025, 3), (1025, 4), (0, 12), (300, 24), (1100, 8), (2600, 12), (4700, 6)] {
+         let inputs: Vec<[u64; STATE_LANES]> = (0..n).map(|_| std::array::from_fn(|_| rng.next_u64())).collect();
+         let shape = Shape::new(n, depth);
+         let mut committed = vec![F64(0); 1 << shape.stack_log()];
+@@ -189,3 +190,51 @@
+     }
+     assert!(!accepts(&committed, F128::ONE), "the output");
+ }
++
++#[test]
++#[ignore = "paired four-worker benchmark"]
++fn compact_replay_timing() {
++    use std::time::Instant;
++    parallel::set_num_threads(4);
++    let mut rng = Rng::new(895991);
++    for (instances, depth) in [(1024,2),(4096,4),(4096,8),(8192,12),(8192,24)] {
++        let inputs: Vec<[u64;25]> = (0..instances).map(|_| std::array::from_fn(|_| rng.next_u64())).collect();
++        let shape = Shape::new(instances, depth);
++        let mut committed = vec![F64(0); 1 << shape.stack_log()];
++        crate::witness::commit_states(shape, &inputs, &mut committed[..shape.n()*shape.slots()]);
++        let baseline = || {
++            let written = inputs.len().div_ceil(BLOCK);
++            let held = written + usize::from(written < shape.n_blocks());
++            let blocks = parallel::map_collect(held, |g| {
++                let block: Vec<_> = if g < written {
++                    (g*BLOCK..(g+1)*BLOCK)
++                        .map(|i| std::array::from_fn(|l| committed[l*shape.n()+i].0)).collect()
++                } else { Vec::new() };
++                run_block(depth,&block,true).1
++            });
++            Witness {shape, blocks, written, layout: crate::witness::TraceLayout::Original}
++        };
++        let run = |compact: bool| {
++            let at = Instant::now();
++            let witness = if compact { Witness::from_committed(shape,instances,&committed) } else { baseline() };
++            let rebuild = at.elapsed().as_micros();
++            let mut ps = ProverState::from_label(LABEL);
++            let output = output_claim(&mut ps,shape,&inputs);
++            ps.add_scalars(&output.lanes);
++            let at = Instant::now();
++            let openings = witness.prove(&mut ps,&committed,&output);
++            let reduction = at.elapsed().as_micros();
++            (rebuild, reduction, openings, ps.into_proof())
++        };
++        let reference = run(false);
++        for (iteration, compact_first) in [true,false,true,false,true,false].into_iter().enumerate() {
++            for compact in [compact_first,!compact_first] {
++                let (build, prove, openings, stream) = run(compact);
++                assert!(openings == reference.2 && stream == reference.3);
++                if iteration > 0 {
++                    println!("TIMING n {instances} d {depth} compact {compact} pass {iteration} rebuild_us {build} reduction_us {prove}");
++                }
++            }
++        }
++    }
++}
