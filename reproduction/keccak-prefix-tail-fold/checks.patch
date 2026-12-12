@@ -1,0 +1,162 @@
+--- a/crates/stable_prover/keccak_gkr/src/table.rs
++++ b/crates/stable_prover/keccak_gkr/src/table.rs
+@@ -828,3 +828,159 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod run_checks {
++    use super::*;
++    use crate::witness::{BLOCK, Witness};
++    use primitives::field::F64;
++    use primitives::test_rng::Rng;
++    use std::time::Instant;
++
++    #[test]
++    fn prefix_matches_all_dense_pairs() {
++        let mut rng = Rng::new(17);
++        let claim = Claim {
++            mu: [F128::ZERO; PACK],
++            weights: rng.ext_vec(BITS),
++            point: vec![],
++        };
++        let summand = Summand::new(&claim, rng.ext());
++        for width in [2, 4, 8, 16, 32] {
++            let data = rng.ext_vec(width * BITS);
++            let pad = rng.ext_vec(BITS);
++            let val = summand.pair(&pad, &pad).0;
++            for k in 0..=width {
++                let mut dense = data.clone();
++                for j in k..width {
++                    dense[j * BITS..][..BITS].copy_from_slice(&pad);
++                }
++                let weights = rng.ext_vec(width / 2);
++                let mut expected = [F128::ZERO; 3];
++                for (p, w) in weights.iter().enumerate() {
++                    let (l, h) = dense[2 * p * BITS..][..2 * BITS].split_at(BITS);
++                    let (z, inf) = summand.pair(l, h);
++                    expected[0] += *w * z;
++                    expected[1] += *w * inf;
++                    expected[2] += *w * summand.pair(h, h).0;
++                }
++                assert_eq!(run_scores(&summand, &data, k, &pad, val, &weights, true), expected);
++                expected[2] = F128::ZERO;
++                assert_eq!(run_scores(&summand, &data, k, &pad, val, &weights, false), expected);
++                for c in [F128::ZERO, F128::ONE, rng.ext()] {
++                    let mut scratch = data.clone();
++                    fold_prefix(&mut scratch[..k * BITS], &pad, F128x8::splat(c));
++                    for j in 0..width / 2 {
++                        let row = if j < k.div_ceil(2) {
++                            &scratch[j * BITS..][..BITS]
++                        } else {
++                            &pad
++                        };
++                        let (l, h) = dense[2 * j * BITS..][..2 * BITS].split_at(BITS);
++                        for i in 0..BITS {
++                            assert_eq!(row[i], l[i] + c * (l[i] + h[i]));
++                        }
++                    }
++                }
++            }
++        }
++    }
++
++    fn compare(blocks: usize, n: usize, depth: usize, bench: bool) {
++        let mut rng = Rng::new(1239121);
++        let shape = Shape::new(blocks * BLOCK, depth);
++        let lanes: Vec<[u64; 25]> = (0..n).map(|_| std::array::from_fn(|_| rng.next_u64())).collect();
++        let mut committed = vec![F64(0); 1 << shape.stack_log()];
++        let witness = Witness::generate(shape, &lanes, &mut committed);
++        drop(committed);
++        drop(lanes);
++        let layer = Layer::new(&witness, 0);
++        let mu = std::array::from_fn(|_| rng.ext());
++        let point = rng.ext_vec(shape.pack_vars() + shape.seg_log());
++        let mut claim = Claim {
++            mu,
++            weights: rng.ext_vec(BITS),
++            point: point.clone(),
++        };
++        let summand = Summand::new(&claim, rng.ext());
++        let mut old = Tables::new(shape);
++        let mut new = Tables::for_held(shape, witness.held());
++        let start = Sumcheck {
++            value: rng.ext(),
++            point: rng.ext_vec(SKIP),
++        };
++        let trials = if bench { 11 } else { 1 + point.len() - SKIP };
++        for i in 0..trials {
++            claim.point = point.clone();
++            if !bench && i > 0 {
++                claim.point[SKIP + i - 1] = F128::ZERO;
++            }
++            let mut costs = [0; 2];
++            let mut output = None;
++            for j in 0..2 {
++                let mode = (i + j) % 2;
++                let mut ps = ProverState::from_label(b"prefix");
++                let mut st = Sumcheck {
++                    value: start.value,
++                    point: start.point.clone(),
++                };
++                let now = Instant::now();
++                let folded = if mode == 0 {
++                    let pack = PackFold::new(&mu, &st.point);
++                    let (z, inf, one) = first_scores(&layer, &claim, &summand, &pack, &mut old);
++                    let c = st.round(&mut ps, z, one, inf, claim.point[SKIP]);
++                    let scores = fill_bound(&layer, &claim, &summand, &pack, c, &mut old);
++                    prove_rounds(&mut ps, &claim, &summand, scores, &mut old, &mut st)
++                } else {
++                    prove_tail(&mut ps, &layer, &claim, &summand, &mu, &mut new, &mut st)
++                };
++                costs[mode] = now.elapsed().as_micros();
++                let got = (folded, st.value, st.point, ps.into_proof().to_bytes());
++                if let Some(prior) = output {
++                    assert_eq!(prior, got);
++                    output = None;
++                } else {
++                    output = Some(got);
++                }
++            }
++            if bench && i > 0 {
++                println!(
++                    "prefix_us {blocks} {n} {depth} {i} {} {} {} {}",
++                    costs[0],
++                    costs[1],
++                    old.0.len() * 16,
++                    new.0.len() * 16
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn prefix_zero_coordinate_transcripts() {
++        for (b, n, d) in [
++            (4, 0, 8),
++            (8, 513, 12),
++            (8, 1025, 24),
++            (8, 2000, 6),
++            (8, 2049, 8),
++            (8, 3200, 24),
++        ] {
++            compare(b, n, d, false);
++        }
++    }
++
++    #[test]
++    #[ignore]
++    fn measure_prefix() {
++        parallel::set_num_threads(4);
++        for (b, n, d) in [
++            (16, 4097, 1),
++            (32, 4097, 1),
++            (16, 6500, 1),
++            (16, 4097, 12),
++            (16, 4097, 24),
++        ] {
++            compare(b, n, d, true);
++        }
++    }
++}

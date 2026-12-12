@@ -1,0 +1,200 @@
+--- a/crates/stable_prover/keccak_gkr/src/lib.rs
++++ b/crates/stable_prover/keccak_gkr/src/lib.rs
+@@ -83,7 +83,7 @@
+             ps.add_scalar(committed_value);
+         }
+ 
+-        let mut tables = table::Tables::new(shape);
++        let mut tables = table::Tables::for_held(shape, self.held());
+         let mut claim = first.clone();
+         for step in 0..shape.depth {
+             claim =
+--- a/crates/stable_prover/keccak_gkr/src/table.rs
++++ b/crates/stable_prover/keccak_gkr/src/table.rs
+@@ -23,6 +23,11 @@
+ pub(crate) struct Tables(Vec<F128>);
+ 
+ impl Tables {
++    pub fn for_held(shape: Shape, held: usize) -> Self {
++        Self(parallel::filled(BITS * held * shape.segments(), F128::ZERO))
++    }
++
++    #[cfg(test)]
+     pub fn new(shape: Shape) -> Self {
+         let rows = shape.n_blocks() * shape.segments();
+         Self(parallel::filled(BITS * rows, F128::ZERO))
+@@ -265,6 +270,164 @@
+     (scores[0].reduce(), scores[1].reduce())
+ }
+ 
++/// The live prefix is followed logically by arbitrarily many copies of pad.
++/// A final unmatched live row therefore binds against pad. Folding equal rows
++/// returns that same row, so the run stays represented by a single sentinel.
++fn fold_prefix(live: &mut [F128], pad: &[F128], challenge: F128x8) {
++    let count = live.len() / BITS;
++    for j in 0..count.div_ceil(2) {
++        let lo = 2 * j * BITS;
++        let hi = lo + BITS;
++        for k in (0..BITS).step_by(8) {
++            let l = F128x8::load(&live[lo + k..][..8]);
++            let h = F128x8::load(if hi == live.len() {
++                &pad[k..][..8]
++            } else {
++                &live[hi + k..][..8]
++            });
++            (l + challenge * (l + h)).store(&mut live[j * BITS + k..][..8]);
++        }
++    }
++}
++
++fn run_scores(
++    summand: &Summand,
++    data: &[F128],
++    k: usize,
++    pad: &[F128],
++    pad_value: F128,
++    weights: &[F128],
++    need_one: bool,
++) -> [F128; 3] {
++    let active = k.div_ceil(2);
++    let mut total = [F128::ZERO; 3];
++    for (j, &w) in weights[..active].iter().enumerate() {
++        let low = &data[2 * j * BITS..][..BITS];
++        let high = if 2 * j + 1 < k {
++            &data[(2 * j + 1) * BITS..][..BITS]
++        } else {
++            pad
++        };
++        let (z, inf) = summand.pair(low, high);
++        total[0] += w * z;
++        total[1] += w * inf;
++        if need_one {
++            total[2] += w * summand.pair(high, high).0;
++        }
++    }
++    if active < weights.len() {
++        // All remaining pairs are identical. Their infinity coefficients vanish.
++        let weight = weights[active..].iter().sum::<F128>();
++        let repeated = weight * pad_value;
++        total[0] += repeated;
++        if need_one {
++            total[2] += repeated;
++        }
++    }
++    total
++}
++
++/// Segment-major W written rows and one repeated row. Keep the sentinel at
++/// a stable offset even as the live prefix in each segment gets shorter.
++fn prove_runs(
++    ps: &mut ProverState,
++    layer: &Layer,
++    claim: &Claim,
++    summand: &Summand,
++    pack: &PackFold,
++    tables: &mut Tables,
++    sumcheck: &mut Sumcheck,
++) -> Vec<F128> {
++    let blocks = layer.n_blocks();
++    let segments = layer.segments();
++    let held = layer.written() + 1;
++    let eq = layer.task_weights(&eq_table(&claim.point[SKIP + 1..]));
++    let need_one = claim.point[SKIP].is_zero();
++    let (_, totals) = parallel::map_reduce_chunks_mut(
++        [&mut tables.0[..]],
++        [BITS],
++        || (vec![F128::ZERO; BITS], [F128::ZERO; 3]),
++        |(high, sums), i, [low]| {
++            pack.rows(layer.task(i), [low, high]);
++            let (a, b) = summand.pair(low, high);
++            sums[0] += eq[i] * a;
++            sums[1] += eq[i] * b;
++            if need_one {
++                sums[2] += eq[i] * summand.pair(high, high).0;
++            }
++        },
++        |(tmp, a), (_, b)| (tmp, std::array::from_fn(|i| a[i] + b[i])),
++    );
++    let r = sumcheck.round(
++        ps,
++        totals[0],
++        need_one.then_some(totals[2]),
++        totals[1],
++        claim.point[SKIP],
++    );
++    let r = F128x8::splat(r);
++    parallel::map_reduce_chunks_mut(
++        [&mut tables.0[..]],
++        [BITS],
++        || vec![F128::ZERO; BITS],
++        |high, i, [low]| {
++            pack.groups(layer.task(i), 1, [high]);
++            bind_row(low, high, r);
++        },
++        |a, _| a,
++    );
++    let stride = held * BITS;
++    // Diagonal infinity is zero and both endpoints coincide. Reuse one cached scalar through every block round.
++    let pad_values = parallel::map_collect(segments, |s| {
++        let pad = &tables.0[(s + 1) * stride - BITS..][..BITS];
++        summand.pair(pad, pad).0
++    });
++    let cut = SKIP + 1 + blocks.ilog2() as usize;
++    let mut k = layer.written();
++    for i in SKIP + 1..cut {
++        let need_one = claim.point[i].is_zero();
++        let weights = eq_table(&claim.point[i + 1..]);
++        let pairs = 1usize << (cut - i - 1);
++        let sums = parallel::map_reduce(
++            segments,
++            || [F128::ZERO; 3],
++            |s| {
++                let data = &tables.0[s * stride..][..stride];
++                run_scores(
++                    summand,
++                    data,
++                    k,
++                    &data[stride - BITS..],
++                    pad_values[s],
++                    &weights[s * pairs..][..pairs],
++                    need_one,
++                )
++            },
++            |a, b| std::array::from_fn(|j| a[j] + b[j]),
++        );
++        let r = sumcheck.round(ps, sums[0], need_one.then_some(sums[2]), sums[1], claim.point[i]);
++        parallel::chunks_mut(&mut tables.0, stride, |_, data| {
++            let (src, pad) = data.split_at_mut(stride - BITS);
++            fold_prefix(&mut src[..k * BITS], pad, F128x8::splat(r));
++        });
++        k = k.div_ceil(2);
++    }
++    // Compact leftwards. No future segment can alias an earlier destination.
++    for s in 0..segments {
++        tables.0.copy_within(s * stride..s * stride + BITS, s * BITS);
++    }
++    k = segments;
++    for i in cut..claim.point.len() {
++        let need_one = claim.point[i].is_zero();
++        let weights = eq_table(&claim.point[i + 1..]);
++        let sums = run_scores(summand, &tables.0, k, &ZERO_ROW, F128::ZERO, &weights, need_one);
++        let r = sumcheck.round(ps, sums[0], need_one.then_some(sums[2]), sums[1], claim.point[i]);
++        fold_prefix(&mut tables.0[..k * BITS], &ZERO_ROW, F128x8::splat(r));
++        k = k.div_ceil(2);
++    }
++    tables.0[..BITS].to_vec()
++}
++
+ /// Stream the first post-skip polynomial. Only the once-bound table persists.
+ pub(crate) fn prove_tail(
+     ps: &mut ProverState,
+@@ -276,6 +439,9 @@
+     sumcheck: &mut Sumcheck,
+ ) -> Vec<F128> {
+     let pack = PackFold::new(mu, &sumcheck.point);
++    if layer.written() + 1 < layer.n_blocks() {
++        return prove_runs(ps, layer, claim, summand, &pack, tables, sumcheck);
++    }
+     let (zero, infinity, one) = first_scores(layer, claim, summand, &pack, tables);
+     let challenge = sumcheck.round(ps, zero, one, infinity, claim.point[SKIP]);
+     let values = fill_bound(layer, claim, summand, &pack, challenge, tables);
