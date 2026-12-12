@@ -1,0 +1,144 @@
+--- a/crates/verifier/src/keccak.rs
++++ b/crates/verifier/src/keccak.rs
+@@ -459,3 +459,141 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod rho_tests {
++    use super::*;
++    use std::hint::black_box;
++    use std::time::Instant;
++
++    fn sample(seed: &mut u64) -> E {
++        let mut draw = || {
++            *seed ^= *seed << 13;
++            *seed ^= *seed >> 7;
++            *seed ^= *seed << 17;
++            *seed
++        };
++        E::new(draw(), draw())
++    }
++    fn support() -> Vec<usize> {
++        let mut z = Vec::new();
++        for r in KECCAK_RHO {
++            z.push(r as usize);
++            z.push((r as usize + 1) % 64);
++        }
++        z.sort_unstable();
++        z.dedup();
++        assert_eq!(z.len(), 40);
++        z
++    }
++
++    fn direct(a: &[E], b: &[E], shifts: &[usize]) -> [E; 64] {
++        let mut out = [ZERO; 64];
++        for &r in shifts {
++            out[r] = E::sum((0..64).map(|z| a[(z + r) % 64] * b[z]));
++        }
++        out
++    }
++
++    // A two-carry comparison with the two same-bit products added once.
++    fn carry(a: &[E], b: &[E], shifts: &[usize]) -> [E; 64] {
++        let params: [[E; 3]; 6] = std::array::from_fn(|i| {
++            let d = a[i] + b[i];
++            let k = b[i] * (ONE + a[i]);
++            [ONE + d, d + k, k]
++        });
++        let mut out = [ZERO; 64];
++        for &r in shifts {
++            let (mut u, mut v) = (ONE, ZERO);
++            for (i, &[same, up, down]) in params.iter().enumerate() {
++                (u, v) = if r >> i & 1 == 0 {
++                    (same * u + up * v, down * v)
++                } else {
++                    (up * u, down * u + same * v)
++                }
++            }
++            out[r] = u + v;
++        }
++        out
++    }
++
++    #[test]
++    fn all_boolean_and_random_points() {
++        let shifts = support();
++        let bits = |word: usize| -> [E; 6] { std::array::from_fn(|j| if word >> j & 1 == 1 { ONE } else { ZERO }) };
++        for u in 0..64 {
++            for v in 0..64 {
++                let a = bits(u);
++                let b = bits(v);
++                let corr = rho_correlations(&a, &b);
++                for &r in &shifts {
++                    assert_eq!(corr[r], if (v + r) % 64 == u { ONE } else { ZERO });
++                }
++            }
++        }
++        let mut seed = 465868;
++        for trial in 0..256 {
++            let a = std::array::from_fn(|_| sample(&mut seed));
++            let b: [E; 6] = if trial % 17 == 0 {
++                a
++            } else {
++                std::array::from_fn(|_| sample(&mut seed))
++            };
++            let ax = eq_kernel(&a);
++            let bx = eq_kernel(&b);
++            let y = rho_correlations(&a, &b);
++            assert_eq!(direct(&ax, &bx, &shifts), y);
++            assert_eq!(carry(&a, &b, &shifts), y);
++            let lane = std::array::from_fn(|_| sample(&mut seed));
++            let check: [E; 25] = std::array::from_fn(|_| sample(&mut seed));
++            let raw: Vec<E> = (0..1600).map(|i| lane[i / 64] * ax[i % 64]).collect();
++            let trans = linear_transpose(&raw);
++            let f = Fused { point: a, eq: ax, lane };
++            assert_eq!(
++                f.at_local(&b, &check),
++                E::sum((0..25).map(|l| check[l] * dot(&bx, &trans[64 * l..][..64])))
++            );
++            for c in KECCAK_RC {
++                let rc = E::sum((0..64).filter(|z| c >> z & 1 == 1).map(|z| trans[z]));
++                assert_eq!(f.rc(c), rc);
++            }
++        }
++    }
++
++    #[test]
++    #[ignore]
++    fn rho_benchmark() {
++        let shifts = support();
++        let mut seed = 121384;
++        let data: Vec<_> = (0..64)
++            .map(|_| {
++                let a: [E; 6] = std::array::from_fn(|_| sample(&mut seed));
++                let b: [E; 6] = std::array::from_fn(|_| sample(&mut seed));
++                (a, b, eq_kernel(&a), eq_kernel(&b))
++            })
++            .collect();
++        for trial in 0..=18 {
++            let mut ns = [0; 3];
++            for j in 0..3 {
++                let id = if trial % 2 == 0 {
++                    (trial + j) % 3
++                } else {
++                    (trial + 3 - j) % 3
++                };
++                let start = Instant::now();
++                for i in 0..512 {
++                    let (a, b, x, y) = black_box(&data[i % 64]);
++                    black_box(match id {
++                        0 => direct(x, y, &shifts),
++                        1 => carry(a, b, &shifts),
++                        _ => rho_correlations(a, b),
++                    });
++                }
++                ns[id] = start.elapsed().as_nanos() / 512;
++            }
++            if trial > 0 {
++                println!("rho_ns {trial} {} {} {}", ns[0], ns[1], ns[2]);
++            }
++        }
++    }
++}

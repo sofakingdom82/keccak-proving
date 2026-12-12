@@ -1,0 +1,60 @@
+--- a/crates/verifier/src/keccak.rs
++++ b/crates/verifier/src/keccak.rs
+@@ -596,4 +596,39 @@
+             }
+         }
+     }
+-}
++    #[test]
++    #[ignore]
++    fn counted_rho_schedule() {
++        use crate::field::MULTIPLICATIONS;
++        use std::sync::atomic::Ordering::Relaxed;
++        let shifts=support();
++        let mut seed=0x61732;
++        let a:[E;6]=std::array::from_fn(|_|sample(&mut seed));
++        let b:[E;6]=std::array::from_fn(|_|sample(&mut seed));
++        let ax=eq_kernel(&a);
++        let bx=eq_kernel(&b);
++        let dense_lane=std::array::from_fn(|_|sample(&mut seed));
++        let check:[E;25]=std::array::from_fn(|_|sample(&mut seed));
++        let f=Fused{point:a,eq:ax.clone(),lane:dense_lane};
++        macro_rules! counted {
++            ($tag:expr,$count:expr,$expr:expr)=>{{
++                MULTIPLICATIONS.store(0,Relaxed);
++                let value=black_box($expr);
++                let count=MULTIPLICATIONS.load(Relaxed);
++                println!("{} {count}",$tag);
++                assert_eq!(count,$count);
++                value
++            }}
++        }
++        let expected=counted!("direct",2560,direct(&ax,&bx,&shifts));
++        assert_eq!(counted!("carry",726,carry(&a,&b,&shifts)),expected);
++        assert_eq!(counted!("shared",94,rho_correlations(&a,&b)),expected);
++        let dense=counted!("pin_transition",3225,{
++            let raw:Vec<E>=(0..1600).map(|i|dense_lane[i/64]*ax[i%64]).collect();
++            let trans=linear_transpose(&raw);
++            E::sum((0..25).map(|l|check[l]*dot(&bx,&trans[64*l..][..64])))
++        });
++        assert_eq!(counted!("fused_transition",169,f.at_local(&b,&check)),dense);
++        counted!("round_constant",11,f.rc(KECCAK_RC[1]));
++    }
++}
+--- a/crates/verifier/src/field.rs
++++ b/crates/verifier/src/field.rs
+@@ -176,10 +176,14 @@
+     }
+ }
+ 
++#[cfg(test)]
++pub(crate) static MULTIPLICATIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+ impl Mul for E {
+     type Output = Self;
+     /// Karatsuba: three base products, then y^2 = x y + 1 folds `a1 b1 y^2` back, the x a one-bit shift.
+     fn mul(self, rhs: Self) -> Self {
++        #[cfg(test)]
++        MULTIPLICATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+         let (a, b) = (self, rhs);
+         let (p0, p1) = (clmul(a.c0, b.c0), clmul(a.c1, b.c1));
+         let middle = clmul(a.c0 ^ a.c1, b.c0 ^ b.c1) ^ p0 ^ p1;
