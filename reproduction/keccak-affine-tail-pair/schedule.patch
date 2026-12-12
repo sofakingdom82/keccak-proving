@@ -1,0 +1,131 @@
+--- a/crates/stable_prover/keccak_gkr/src/table.rs
++++ b/crates/stable_prover/keccak_gkr/src/table.rs
+@@ -7,6 +7,7 @@
+ 
+ use primitives::field::lanes::transpose_bytes;
+ use primitives::field::{Acc8, F128, F128Unreduced, F128x8};
++use primitives::hash::positions::row_positions;
+ use primitives::multilinear::eq_table;
+ use primitives::transcript::ProverState;
+ use verifier::keccak::{BITS, PACK, along};
+@@ -28,39 +29,100 @@
+     }
+ }
+ 
+-/// What the rounds over the half, block and segment sum over positions: `weights[j] * (kappa T[j] + (kappa +
+-/// T[j + 1]) T[j + 2])`. Moving each `kappa T[j]` two columns along, the sum is that of `B[j] * T[j + 2]` with
+-/// `B[j] = weights[j] (kappa + T[j + 1]) + constant[j]` and `constant[j] = kappa * weights[j + 2]`.
++/// Tail round scores at zero and infinity. Each five-column row contributes
++/// Q(a,b,c,d,e) = c*(w0*b+w1*d) + e*(w2*d+w3*a) + b*w4*a,
++/// plus the linear part p*x at zero, where p[i] = kappa*(w[i]+w[i-2]).
++/// In a long dense tail, absorb p[0] and p[3] by translating c and e.
++/// The two coefficient vectors retain their old lengths. The table layout is unchanged.
+ pub(crate) struct Summand {
+     weights: Vec<F128>,
+-    constant: Vec<F128>,
+-    kappa: F128,
++    params: Vec<F128>,
++    shift: Option<F128>,
+ }
+ 
+ impl Summand {
+     pub fn new(claim: &Claim, kappa: F128) -> Self {
+-        Self {
+-            weights: claim.weights.clone(),
+-            constant: (0..BITS).map(|j| kappa * claim.weights[along(j, 2)]).collect(),
+-            kappa,
++        Self::prepare(claim, kappa, claim.point.len() >= SKIP + 6)
++    }
++
++    fn prepare(claim: &Claim, kappa: F128, translate: bool) -> Self {
++        let weights = claim.weights.clone();
++        let mut params: Vec<_> = (0..BITS).map(|j| kappa * (weights[j] + weights[along(j, 3)])).collect();
++        // All 640 pivots share one inversion. Fall back as a whole if any vanishes.
++        let shift = if translate
++            && (0..BITS)
++                .filter(|j| matches!((j / 64) % 5, 1 | 3))
++                .all(|j| !weights[j].is_zero())
++        {
++            let mut prefix = [F128::ONE; 640];
++            let mut prod = F128::ONE;
++            for i in 0..320 {
++                let [_, b, _, d, _] = row_positions(i / 64, i % 64);
++                prefix[2 * i] = prod;
++                prod *= weights[b];
++                prefix[2 * i + 1] = prod;
++                prod *= weights[d];
++            }
++            let mut inv = prod.inv();
++            let mut offset = F128::ZERO;
++            for i in (0..320).rev() {
++                let [a, b, c, d, e] = row_positions(i / 64, i % 64);
++                let base = 2 * i;
++                let id = inv * prefix[base + 1];
++                inv *= weights[d];
++                let ib = inv * prefix[base];
++                inv *= weights[b];
++                let t = params[a] * id;
++                let s = (params[d] + t * weights[c]) * ib;
++                params[b] += s * weights[a];
++                params[a] = s;
++                params[d] = t;
++                offset += s * params[c] + t * params[e];
++            }
++            Some(offset)
++        } else {
++            None
++        };
++        Self { weights, params, shift }
++    }
++
++    fn pair(&self, low: &[F128], high: &[F128]) -> (F128, F128) {
++        match self.shift {
++            Some(offset) => self.scores::<true>(low, high, offset),
++            None => self.scores::<false>(low, high, F128::ZERO),
+         }
+     }
+ 
+-    /// The round's values at `0` and infinity over one pair of rows, the variable being bound `0` on `low` and `1`
+-    /// on `high`.
+-    fn pair(&self, low: &[F128], high: &[F128]) -> (F128, F128) {
+-        let kappa = F128x8::splat(self.kappa);
++    fn scores<const SHIFT: bool>(&self, low: &[F128], high: &[F128], offset: F128) -> (F128, F128) {
+         let (mut zero, mut infinity) = (Acc8::ZERO, Acc8::ZERO);
+-        for lane in 0..BITS / 64 {
+-            let (a, b, c) = (64 * lane, along(64 * lane, 1), along(64 * lane, 2));
++        for y in 0..5 {
+             for z in (0..64).step_by(8) {
+-                let at = |v: &[F128], j: usize| F128x8::load(&v[j + z..][..8]);
+-                let (w, lb, lc) = (at(&self.weights, a), at(low, b), at(low, c));
+-                zero += (w * (kappa + lb) + at(&self.constant, a)).mul_unreduced(lc);
+-                infinity += (w * (lb + at(high, b))).mul_unreduced(lc + at(high, c));
++                let js = row_positions(y, z);
++                let load = |v: &[F128]| js.map(|j| F128x8::load(&v[j..][..8]));
++                let [w0, w1, w2, w3, w4] = load(&self.weights);
++                let [u, p1, p2, v, p4] = load(&self.params);
++                let forms = |a: F128x8, b: F128x8, d: F128x8| {
++                    [
++                        (w0.mul_unreduced(b) + w1.mul_unreduced(d)).reduce(),
++                        (w2.mul_unreduced(d) + w3.mul_unreduced(a)).reduce(),
++                        w4 * a,
++                    ]
++                };
++                let [a, b, c, d, e] = load(low);
++                let [x, y, t] = forms(a, b, d);
++                let (cc, ee) = if SHIFT {
++                    (c + u, e + v)
++                } else {
++                    zero += u.mul_unreduced(a) + v.mul_unreduced(d);
++                    (c, e)
++                };
++                zero += (x + p2).mul_unreduced(cc) + (y + p4).mul_unreduced(ee) + (t + p1).mul_unreduced(b);
++                let [aa, bb, cc, dd, ee] = load(high);
++                let [x, y, t] = forms(a + aa, b + bb, d + dd);
++                infinity += x.mul_unreduced(c + cc) + y.mul_unreduced(e + ee) + t.mul_unreduced(b + bb);
+             }
+         }
+-        (zero.sum(), infinity.sum())
++        (zero.sum() + offset, infinity.sum())
+     }
+ }
+ 

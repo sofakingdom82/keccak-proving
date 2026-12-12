@@ -1,0 +1,143 @@
+--- a/crates/stable_prover/keccak_gkr/src/table.rs
++++ b/crates/stable_prover/keccak_gkr/src/table.rs
+@@ -324,3 +324,140 @@
+         }
+     }
+ }
++
++#[cfg(test)]
++mod affine_checks {
++    use super::*;
++    use primitives::test_rng::Rng;
++    use std::hint::black_box;
++    use std::time::Instant;
++
++    /// What the rounds over the half, block and segment sum over positions: `weights[j] * (kappa T[j] + (kappa +
++    /// T[j + 1]) T[j + 2])`. Moving each `kappa T[j]` two columns along, the sum is that of `B[j] * T[j + 2]` with
++    /// `B[j] = weights[j] (kappa + T[j + 1]) + constant[j]` and `constant[j] = kappa * weights[j + 2]`.
++    pub(crate) struct Reference {
++        weights: Vec<F128>,
++        constant: Vec<F128>,
++        kappa: F128,
++    }
++
++    impl Reference {
++        pub fn new(claim: &Claim, kappa: F128) -> Self {
++            Self {
++                weights: claim.weights.clone(),
++                constant: (0..BITS).map(|j| kappa * claim.weights[along(j, 2)]).collect(),
++                kappa,
++            }
++        }
++
++        /// The round's values at `0` and infinity over one pair of rows, the variable being bound `0` on `low` and `1`
++        /// on `high`.
++        fn pair(&self, low: &[F128], high: &[F128]) -> (F128, F128) {
++            let kappa = F128x8::splat(self.kappa);
++            let (mut zero, mut infinity) = (Acc8::ZERO, Acc8::ZERO);
++            for lane in 0..BITS / 64 {
++                let (a, b, c) = (64 * lane, along(64 * lane, 1), along(64 * lane, 2));
++                for z in (0..64).step_by(8) {
++                    let at = |v: &[F128], j: usize| F128x8::load(&v[j + z..][..8]);
++                    let (w, lb, lc) = (at(&self.weights, a), at(low, b), at(low, c));
++                    zero += (w * (kappa + lb) + at(&self.constant, a)).mul_unreduced(lc);
++                    infinity += (w * (lb + at(high, b))).mul_unreduced(lc + at(high, c));
++                }
++            }
++            (zero.sum(), infinity.sum())
++        }
++    }
++
++    #[test]
++    fn score_comparison() {
++        let mut rng = Rng::new(0x55336611);
++        for case in 0..80 {
++            let mut claim = Claim {
++                mu: [F128::ZERO; PACK],
++                point: rng.ext_vec(SKIP + 5),
++                weights: rng.ext_vec(BITS),
++            };
++            let kappa = if case % 7 == 0 { F128::ZERO } else { rng.ext() };
++            if case < 32 {
++                for i in 0..BITS {
++                    if case & (1 << (i / 64 % 5)) != 0 {
++                        claim.weights[i] = F128::ZERO;
++                    }
++                }
++            } else if case < 48 {
++                let [_, b, _, d, _] = row_positions(case % 5, (case * 23) % 64);
++                claim.weights[if case % 2 == 0 { b } else { d }] = F128::ZERO;
++            }
++            let pin = Reference::new(&claim, kappa);
++            let direct = Summand::prepare(&claim, kappa, false);
++            let candidate = Summand::prepare(&claim, kappa, true);
++            assert_eq!(
++                candidate.shift.is_some(),
++                if case < 32 { case & 10 == 0 } else { case >= 48 }
++            );
++            let zeros = vec![F128::ZERO; BITS];
++            for _ in 0..3 {
++                let l = rng.ext_vec(BITS);
++                let h = rng.ext_vec(BITS);
++                for (a, b) in [(&l, &h), (&l, &l), (&l, &zeros), (&zeros, &h)] {
++                    let score = pin.pair(a, b);
++                    assert_eq!(score, direct.pair(a, b), "direct case {case}");
++                    assert_eq!(score, candidate.pair(a, b), "shift case {case}");
++                }
++            }
++        }
++    }
++
++    #[test]
++    #[ignore]
++    fn scores_benchmark() {
++        let mut rng = Rng::new(919824);
++        let claim = Claim {
++            mu: [F128::ZERO; PACK],
++            point: rng.ext_vec(SKIP + 10),
++            weights: rng.ext_vec(BITS),
++        };
++        let k = rng.ext();
++        let data = rng.ext_vec(2 * BITS * 256);
++        let mut result = None;
++        for n in [1, 8, 15, 31, 64, 255] {
++            for trial in 0..=12 {
++                let order = if trial % 2 == 0 { [0, 1, 2] } else { [2, 1, 0] };
++                let mut ns = [0; 3];
++                let reps = (512 / n) | 1;
++                for j in 0..3 {
++                    let choice = order[(j + trial) % 3];
++                    macro_rules! run {
++                        ($make:expr) => {{
++                            let start = Instant::now();
++                            let mut chk = F128::ZERO;
++                            for _ in 0..reps {
++                                let f = black_box($make);
++                                for i in 0..n {
++                                    let x = black_box(&data[(i) * 2 * BITS..]);
++                                    let (a, b) = black_box(f.pair(&x[..BITS], &x[BITS..2 * BITS]));
++                                    chk += a + b;
++                                }
++                            }
++                            ns[choice] = start.elapsed().as_nanos() / (reps * n) as u128;
++                            black_box(chk)
++                        }};
++                    }
++                    let z = match choice {
++                        0 => run!(Reference::new(black_box(&claim), k)),
++                        1 => run!(Summand::prepare(black_box(&claim), k, false)),
++                        _ => run!(Summand::prepare(black_box(&claim), k, true)),
++                    };
++                    if j == 0 {
++                        result = Some(z);
++                    } else {
++                        assert_eq!(result, Some(z));
++                    }
++                }
++                if trial > 0 {
++                    println!("pair_ns {n} {trial} {} {} {}", ns[0], ns[1], ns[2]);
++                }
++            }
++        }
++    }
++}
